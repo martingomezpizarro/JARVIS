@@ -38,7 +38,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f3-2026-12-15";
+const VERSION = "claude-f3c-2026-12-15";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -1058,7 +1058,7 @@ const INSTRUCCIONES_MCP =
   "Las herramientas devuelven lo mismo que muestra la app (Mi día, Semana, Obj. semanales, I have a dream). " +
   "Hora de Argentina. Cada renglón trae su identificador entre corchetes angulares (‹…›): úselo para modificar. " +
   "Puede agendar eventos (cualquier fecha), crear y modificar objetivos semanales (día, hora, cumplido, archivar), marcar hecho " +
-  "un bloque del día y manejar to-do's. Antes de un cambio grande o ambiguo, confirme con el usuario; después de cambiar, " +
+  "un bloque del día, manejar to-do's, cambiar la rutina (sólo esta semana o para siempre: si no está claro, pregunte) y los objetivos de largo plazo. Antes de un cambio grande o ambiguo, confirme con el usuario; después de cambiar, " +
   "dígale en una frase qué hizo. Si se equivocó o el usuario se arrepiente, use deshacer_ultimo_cambio.";
 
 async function atenderMcp(m, c) {
@@ -1083,13 +1083,21 @@ async function atenderMcp(m, c) {
       if (!h) return rpcError(m.id, -32602, "Herramienta desconocida: " + p.name);
       try {
         for (let intento = 0; ; intento++) {
-          const datos = await cargarDatosCuenta(c);
-          const E = armarEstado(datos, { esDueno: c.mail === DUENO_MAIL });
+          const datosNube = await cargarDatosCuenta(c);
+          const esDueno = c.mail === DUENO_MAIL;
+          // Corte del domingo 10:00 pendiente (la app no se abrió desde entonces):
+          // se aplica antes de leer o escribir, igual que lo haría la app.
+          const corte = corteSemanalPendiente(datosNube, esDueno);
+          const datos = corte ? corte.datos : datosNube;
+          const E = armarEstado(datos, { esDueno });
           const r = await h.run(E, p.arguments || {}, datos, c);
+          if (corte && typeof r !== "string" && r.cambios && Object.keys(r.cambios).length) {
+            corte.claves.forEach((k) => { if (!(k in r.cambios)) r.cambios[k] = datos[k]; });
+          }
           if (typeof r === "string") return rpcOk(m.id, { content: [{ type: "text", text: r }] });
           // Herramienta que escribe: { cambios, resumen, texto }
           if (r.cambios && Object.keys(r.cambios).length) {
-            try { await escribirCuenta(c, datos, r.cambios, { herramienta: h.name, resumen: r.resumen || h.name, sinRegistro: r.sinRegistro }); }
+            try { await escribirCuenta(c, datosNube, r.cambios, { herramienta: h.name, resumen: r.resumen || h.name, sinRegistro: r.sinRegistro }); }
             catch (e) { if (intento < 2 && /FAILED_PRECONDITION|ABORTED|409|400/.test(String(e.message))) continue; throw e; }
             if (r.despues) await r.despues();
           }
@@ -1227,12 +1235,12 @@ const HERRAMIENTAS = [
       const filtroArea = String(a.area || "").trim().toLowerCase();
       const fecha = (f) => { if (!f) return ""; const d = E.N.fechaDeISO(String(f).slice(0, 10)); return d.getDate() + " " + MES_CORTO[d.getMonth()] + " " + d.getFullYear(); };
       const lineaObj = (o, sang) => {
-        let t = sang + (o.completado ? "☑ " : "☐ ") + o.titulo;
+        let t = sang + (o.completado ? "☑ " : "☐ ") + o.titulo + " ‹" + o.id + "›";
         if (o.fecha_objetivo) t += " — para el " + fecha(o.fecha_objetivo);
         if (o.meta != null && o.meta !== "") t += " · " + (o.valor || 0) + "/" + o.meta + (o.unidad ? " " + o.unidad : "");
         if (o.importancia && o.importancia !== "media") t += " · importancia " + o.importancia;
         const hs = o.hitos || [];
-        if (hs.length) t += "\n" + hs.map((h) => sang + "    " + (h.completado ? "☑ " : "☐ ") + h.titulo + (h.fecha_objetivo ? " (" + fecha(h.fecha_objetivo) + ")" : "")).join("\n");
+        if (hs.length) t += "\n" + hs.map((h) => sang + "    " + (h.completado ? "☑ " : "☐ ") + h.titulo + (h.fecha_objetivo ? " (" + fecha(h.fecha_objetivo) + ")" : "") + " ‹" + h.id + "›").join("\n");
         return t;
       };
       const objsDe = (tipo, id) => ord(m.objetivos.filter((o) => o.padreTipo === tipo && o.padreId === id && (a.incluir_cumplidos || !o.completado)));
@@ -1548,3 +1556,251 @@ HERRAMIENTAS.push(
   },
 );
 function normTxt(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim(); }
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CONECTOR DE CLAUDE — Fase 3b: la rutina y "I have a dream" (2026-12-15)
+//  Rutina, con las dos reglas de la app:
+//   · "esta_semana" = editarBloqueSemana: concreta u oculta el bloque SÓLO esta
+//     semana (martin:semana_overrides); lo nacido en la semana se edita directo.
+//   · "siempre" = editarBloque / pestaña Rutina: martin:bloques_custom para las
+//     actividades propias, martin:rutina_overrides (por día) para lo demás, y
+//     martin:rutina_general cuando se cambia una actividad general en todos sus días.
+// ═══════════════════════════════════════════════════════════════════════════
+function bloqueDelDia(E, f, id) {
+  const dayKey = E.N.DIAS[E.N.fechaDeISO(f).getDay()].key;
+  const b = E.dia(f).agenda.find((x) => x.id === id || E.N.idBase(x.id) === id);
+  return { dayKey, b };
+}
+function camposBloque(a) {
+  const c = {};
+  if (a.hora !== undefined && a.hora !== "") c.hora = hora2(a.hora);
+  if (a.duracion !== undefined) c.duracion = durMin(a.duracion, 30);
+  if (a.titulo) c.titulo = String(a.titulo).trim();
+  if (a.area) { c.area = a.area; c.categoria = a.area; }
+  if (a.seccion !== undefined) c.seccion = a.seccion;
+  if (a.subseccion !== undefined) c.subseccion = a.subseccion;
+  return c;
+}
+
+HERRAMIENTAS.push(
+  {
+    name: "modificar_rutina", title: "Modificar la rutina",
+    description: "Agrega, cambia (hora, duración, título, área), quita o restaura un bloque de la rutina. alcance \"esta_semana\" = sólo esta semana, la pestaña Rutina no cambia (lo que vence el domingo). " +
+      "alcance \"siempre\" = cambia la rutina en sí, en ESE día de la semana; con todos_sus_dias=true y un bloque general ‹gen-…› cambia la actividad en todos los días que la tiene. " +
+      "Para agregar algo nuevo: \"siempre\" crea una actividad general de la rutina (dias = lista), \"esta_semana\" una actividad sólo de esta semana. Si el usuario no dijo el alcance y no es obvio, pregúntele.",
+    inputSchema: { type: "object", required: ["accion", "alcance"], properties: {
+      accion: { type: "string", enum: ["agregar", "cambiar", "quitar", "restaurar"] },
+      alcance: { type: "string", enum: ["esta_semana", "siempre"] },
+      fecha: { type: "string", description: "Día del bloque (\"hoy\", \"mañana\", AAAA-MM-DD o lunes…domingo de esta semana). Para cambiar/quitar/restaurar y para agregar esta_semana" },
+      id: { type: "string", description: "‹id› del bloque (ver_agenda). Para cambiar/quitar/restaurar" },
+      todos_sus_dias: { type: "boolean", description: "Con alcance siempre y un bloque ‹gen-…›: aplicar en todos sus días" },
+      dias: { type: "array", items: { type: "string" }, description: "Para agregar siempre: días de la semana (lunes…domingo)" },
+      titulo: { type: "string" }, hora: { type: "string" }, duracion: { type: "integer" },
+      area: { type: "string" }, seccion: { type: "string" }, subseccion: { type: "string" },
+    } },
+    annotations: Object.assign({}, ESCRIBE, { destructiveHint: true }),
+    run(E, a, datos) {
+      const semana = a.alcance === "esta_semana";
+      const fechaDe = (x) => (DIA_KEY[String(x || "").toLowerCase()] ? E.fechasSemana[E.N.DIAS.findIndex((d) => d.key === DIA_KEY[String(x).toLowerCase()])] : fechaDesde(E, x));
+      if (a.accion === "agregar") {
+        if (!a.titulo && !a.seccion) throw new Error("Falta el título");
+        if (!a.hora) throw new Error("Falta la hora");
+        const base = { hora: hora2(a.hora), duracion: durMin(a.duracion, 60), categoria: a.area || "Personal", seccion: a.seccion || a.titulo || "", subseccion: a.subseccion || "", tarea: a.titulo || "" };
+        if (semana) {
+          const f = fechaDe(a.fecha || "hoy");
+          if (E.fechasSemana.indexOf(f) === -1) throw new Error("\"esta_semana\" es para días de esta semana; para otra fecha agende un evento");
+          const dayKey = E.N.DIAS[E.N.fechaDeISO(f).getDay()].key;
+          const bc = copia(datos["martin:bloques_custom"] || {});
+          const nuevo = Object.assign({ origen: "semana", semana: E.semKey, id: "custom-" + Date.now() }, base, { titulo: a.titulo || a.seccion, area: base.categoria, subtareas: [] });
+          bc[dayKey] = (bc[dayKey] || []).concat([nuevo]);
+          return { cambios: { "martin:bloques_custom": bc }, resumen: "Actividad de la semana: " + nuevo.titulo, texto: "Agregué ‹" + nuevo.id + "› " + nuevo.titulo + " el " + nombreFecha(E, f) + " " + nuevo.hora + ", sólo esta semana." };
+        }
+        const dias = (a.dias || []).map((d) => DIA_KEY[String(d).toLowerCase()] || (Object.values(DIA_KEY).indexOf(d) !== -1 ? d : null));
+        if (!dias.length || dias.some((d) => !d)) throw new Error("Para la rutina diga los días: lunes…domingo");
+        const rg = copia(datos["martin:rutina_general"] || []);
+        const g = Object.assign({ id: "gen-" + Date.now(), dias }, base, { subtareas: [] });
+        rg.push(g);
+        return { cambios: { "martin:rutina_general": rg }, resumen: "Rutina nueva: " + (g.tarea || g.seccion), texto: "Agregué a la rutina ‹gen-" + g.id + "› " + (g.tarea || g.seccion) + ": " + dias.map((d) => DIA_LARGO[d]).join(", ") + " " + g.hora + " (" + g.duracion + " min), todas las semanas." };
+      }
+
+      // cambiar / quitar / restaurar un bloque existente
+      if (!a.id) throw new Error("Falta el ‹id› del bloque");
+      const id = String(a.id).replace(/^‹|›$/g, "");
+      const cambios = {};
+      // Todos sus días: la actividad general en sí (editarRutinaGeneral / eliminarRutinaGeneral)
+      if (!semana && a.todos_sus_dias) {
+        const rg = copia(datos["martin:rutina_general"] || []);
+        const g = rg.find((x) => "gen-" + x.id === id || x.id === id);
+        if (!g) throw new Error("todos_sus_dias sólo vale para actividades generales ‹gen-…›");
+        if (a.accion === "quitar") {
+          return { cambios: { "martin:rutina_general": rg.filter((x) => x !== g) }, resumen: "Quitó de la rutina " + (g.tarea || g.seccion), texto: "Saqué “" + (g.tarea || g.seccion) + "” de la rutina, en todos sus días." };
+        }
+        const c = camposBloque(a);
+        if (c.hora || c.duracion) {   // "la hora por defecto pisa todos los días": se limpian las horas propias de cada día
+          const hs = Object.assign({}, g.horarios || {});
+          Object.keys(hs).forEach((d) => { hs[d] = Object.assign({}, hs[d]); if (c.hora) delete hs[d].hora; if (c.duracion) delete hs[d].duracion; if (!Object.keys(hs[d]).length) delete hs[d]; });
+          g.horarios = hs;
+        }
+        if (c.hora) g.hora = c.hora; if (c.duracion) g.duracion = c.duracion;
+        if (c.titulo) g.tarea = c.titulo; if (c.categoria) g.categoria = c.categoria;
+        if (c.seccion !== undefined) g.seccion = c.seccion; if (c.subseccion !== undefined) g.subseccion = c.subseccion;
+        if (a.dias) { const ds = a.dias.map((d) => DIA_KEY[String(d).toLowerCase()]).filter(Boolean); if (ds.length) g.dias = ds; }
+        return { cambios: { "martin:rutina_general": rg }, resumen: "Rutina: " + (g.tarea || g.seccion), texto: "Cambié “" + (g.tarea || g.seccion) + "” en la rutina: " + (g.dias || []).map((d) => DIA_LARGO[d]).join(", ") + " " + g.hora + " (" + g.duracion + " min)." };
+      }
+
+      const f = fechaDe(a.fecha || "hoy");
+      if (semana && E.fechasSemana.indexOf(f) === -1) throw new Error("\"esta_semana\" es para días de esta semana");
+      const { dayKey, b } = bloqueDelDia(E, f, id);
+      if (!b && a.accion !== "restaurar") throw new Error("No hay un bloque ‹" + id + "› el " + nombreFecha(E, f));
+      if (b && (b.tipo === "evento" || b.tipo === "objetivo")) throw new Error("Ese bloque es un " + b.tipo + ": use " + (b.tipo === "evento" ? "modificar_evento" : "modificar_objetivo_semanal"));
+      const idReal = b ? E.N.idBase(b.id) : id;
+      const nombre = b ? b.titulo : id;
+      const bc = copia(datos["martin:bloques_custom"] || {});
+      const propioDeSemana = (bc[dayKey] || []).some((x) => x.id === idReal && x.origen === "semana");
+      const ccampos = camposBloque(a);
+
+      if (a.accion === "restaurar") {
+        if (semana) {
+          const so = copia(datos["martin:semana_overrides"] || {}); const k = E.semKey + "::" + dayKey + "::" + idReal;
+          if (!so[k]) throw new Error("Ese bloque no tiene cambios de esta semana");
+          delete so[k]; cambios["martin:semana_overrides"] = so;
+        } else {
+          const ro = copia(datos["martin:rutina_overrides"] || {}); const k = dayKey + "::" + idReal;
+          if (!ro[k]) throw new Error("Ese bloque no tiene cambios guardados en la rutina de ese día");
+          delete ro[k]; cambios["martin:rutina_overrides"] = ro;
+        }
+        return { cambios, resumen: "Restauró " + nombre, texto: "“" + nombre + "” vuelve a como estaba en la rutina" + (semana ? " (esta semana)." : ".") };
+      }
+
+      const valor = a.accion === "quitar" ? { oculto: true } : ccampos;
+      if (a.accion === "cambiar" && !Object.keys(valor).length) throw new Error("No me dijo qué cambiar");
+      if (semana && !propioDeSemana) {                          // editarBloqueSemana
+        const so = copia(datos["martin:semana_overrides"] || {}); const k = E.semKey + "::" + dayKey + "::" + idReal;
+        so[k] = Object.assign({}, so[k] || {}, valor); cambios["martin:semana_overrides"] = so;
+      } else if (idReal.indexOf("custom-") === 0) {            // editarBloque, actividad propia
+        const l = bc[dayKey] || [];
+        if (!l.some((x) => x.id === idReal)) throw new Error("No encontré esa actividad propia");
+        bc[dayKey] = a.accion === "quitar" ? l.filter((x) => x.id !== idReal) : l.map((x) => (x.id === idReal ? Object.assign({}, x, valor) : x));
+        cambios["martin:bloques_custom"] = bc;
+      } else {                                                 // editarBloque, resto de la rutina
+        const ro = copia(datos["martin:rutina_overrides"] || {}); const k = dayKey + "::" + idReal;
+        ro[k] = Object.assign({}, ro[k] || {}, valor); cambios["martin:rutina_overrides"] = ro;
+      }
+      const que = a.accion === "quitar" ? "quitado" : Object.keys(ccampos).map((x) => x + " " + ccampos[x]).join(", ");
+      const cuando = semana || propioDeSemana ? " sólo esta semana" : " en la rutina de todos los " + DIA_LARGO[dayKey];
+      return { cambios, resumen: "Rutina " + nombre + ": " + que + cuando, texto: "“" + nombre + "”: " + que + "," + cuando + "." + (a.accion === "quitar" ? " Se puede volver con accion \"restaurar\"." : "") };
+    },
+  },
+  {
+    name: "modificar_suenos", title: "Modificar I have a dream",
+    description: "Objetivos de largo plazo: crear un objetivo (área existente; sección y subsección se crean si no existen), cambiarlo (título, fecha, descripción, importancia, avance, cumplido), agregar un hito o cambiar uno (título, fecha, cumplido). " +
+      "La fecha de un objetivo con hitos fechados la pone su último hito, como en la app. Los ‹id› salen de ver_suenos.",
+    inputSchema: { type: "object", required: ["accion"], properties: {
+      accion: { type: "string", enum: ["crear_objetivo", "cambiar_objetivo", "agregar_hito", "cambiar_hito", "borrar_hito"] },
+      id: { type: "string", description: "‹id› del objetivo (o del hito para cambiar_hito/borrar_hito)" },
+      area: { type: "string" }, seccion: { type: "string" }, subseccion: { type: "string" },
+      titulo: { type: "string" }, descripcion: { type: "string" }, fecha: { type: "string", description: "AAAA-MM-DD, o \"\" para sacarla" },
+      importancia: { type: "string", enum: ["alta", "media", "baja"] }, cumplido: { type: "boolean" },
+      meta: { type: "number" }, valor: { type: "number" }, unidad: { type: "string" },
+      hitos: { type: "array", items: { type: "object", properties: { titulo: { type: "string" }, fecha: { type: "string" } } }, description: "Para crear_objetivo" },
+    } },
+    annotations: Object.assign({}, ESCRIBE, { destructiveHint: true }),
+    run(E, a, datos) {
+      const m = copia(datos["martin:lp_model_v3"]);
+      if (!m || m.version !== 3) throw new Error("Este Jarvis todavía no tiene armado \"I have a dream\": ábralo una vez en la app.");
+      const hoy = E.N.fechaISOde(E.ahora);
+      const nid = (p) => p + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
+      const fechaOpc = (x) => (x === undefined ? undefined : (x === "" || x === null ? null : fechaDesde(E, x)));
+      const guardar = (texto, resumen) => ({ cambios: { "martin:lp_model_v3": E.N.normalizarFechasLP(m) }, resumen, texto });
+      const cumplir = (x, v) => { x.completado = !!v; x.fecha_completado = v ? (x.fecha_completado || hoy) : null; };
+
+      if (a.accion === "crear_objetivo") {
+        if (!a.titulo) throw new Error("Falta el título");
+        const ar = (m.areas || []).find((x) => normTxt(x.nombre) === normTxt(a.area));
+        if (!ar) throw new Error("No existe el área “" + (a.area || "") + "”. Hay: " + (m.areas || []).map((x) => x.nombre).join(", "));
+        let padreTipo = "area", padreId = ar.id, ruta = [ar.nombre];
+        if (a.seccion) {
+          let s = m.secciones.find((x) => x.areaId === ar.id && normTxt(x.nombre) === normTxt(a.seccion));
+          if (!s) { s = { id: nid("s"), areaId: ar.id, nombre: String(a.seccion).trim(), descripcion: "", orden: m.secciones.filter((x) => x.areaId === ar.id).length }; m.secciones.push(s); }
+          padreTipo = "seccion"; padreId = s.id; ruta.push(s.nombre);
+          if (a.subseccion) {
+            let ss = m.subsecciones.find((x) => x.seccionId === s.id && normTxt(x.nombre) === normTxt(a.subseccion));
+            if (!ss) { ss = { id: nid("ss"), seccionId: s.id, nombre: String(a.subseccion).trim(), orden: m.subsecciones.filter((x) => x.seccionId === s.id).length }; m.subsecciones.push(ss); }
+            padreTipo = "subseccion"; padreId = ss.id; ruta.push(ss.nombre);
+          }
+        }
+        const o = { id: nid("o"), padreTipo, padreId, titulo: String(a.titulo).trim(), descripcion: a.descripcion || "", fecha_objetivo: fechaOpc(a.fecha) || null,
+          unidad: a.unidad || "", meta: a.meta != null ? a.meta : null, importancia: a.importancia || "media", completado: false, fecha_completado: null, valor: 0,
+          hitos: (a.hitos || []).filter((h) => h && h.titulo).map((h) => ({ id: nid("h"), titulo: String(h.titulo).trim(), fecha_objetivo: fechaOpc(h.fecha) || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" })),
+          orden: 9999 };
+        m.objetivos.push(o);
+        return guardar("Creé ‹" + o.id + "› " + o.titulo + " en " + ruta.join(" › ") + (o.hitos.length ? ", con " + o.hitos.length + " hito(s)" : "") + ".", "Sueño nuevo: " + o.titulo);
+      }
+      const id = String(a.id || "").replace(/^‹|›$/g, "");
+      if (!id) throw new Error("Falta el ‹id›");
+      if (a.accion === "cambiar_hito" || a.accion === "borrar_hito") {
+        const o = m.objetivos.find((x) => (x.hitos || []).some((h) => h.id === id));
+        if (!o) throw new Error("No encontré el hito ‹" + id + "›");
+        if (a.accion === "borrar_hito") { const h = o.hitos.find((x) => x.id === id); o.hitos = o.hitos.filter((x) => x.id !== id); return guardar("Borré el hito “" + h.titulo + "” de “" + o.titulo + "”.", "Borró hito " + h.titulo); }
+        const h = o.hitos.find((x) => x.id === id);
+        if (a.titulo) h.titulo = String(a.titulo).trim();
+        if (a.fecha !== undefined) h.fecha_objetivo = fechaOpc(a.fecha);
+        if (a.cumplido !== undefined) cumplir(h, a.cumplido);
+        return guardar("Hito “" + h.titulo + "” de “" + o.titulo + "” actualizado" + (h.completado ? " (☑)" : "") + ".", "Hito " + h.titulo);
+      }
+      const o = m.objetivos.find((x) => x.id === id);
+      if (!o) throw new Error("No encontré el objetivo ‹" + id + "›");
+      if (a.accion === "agregar_hito") {
+        if (!a.titulo) throw new Error("Falta el título del hito");
+        const h = { id: nid("h"), titulo: String(a.titulo).trim(), fecha_objetivo: fechaOpc(a.fecha) || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" };
+        o.hitos = (o.hitos || []).concat([h]);
+        return guardar("Agregué el hito ‹" + h.id + "› “" + h.titulo + "” a “" + o.titulo + "”.", "Hito nuevo: " + h.titulo);
+      }
+      if (a.titulo) o.titulo = String(a.titulo).trim();
+      if (a.descripcion !== undefined) o.descripcion = a.descripcion;
+      if (a.fecha !== undefined) o.fecha_objetivo = fechaOpc(a.fecha);
+      if (a.importancia) o.importancia = a.importancia;
+      if (a.meta !== undefined) o.meta = a.meta; if (a.valor !== undefined) o.valor = a.valor; if (a.unidad !== undefined) o.unidad = a.unidad;
+      if (a.cumplido !== undefined) cumplir(o, a.cumplido);
+      const ult = E.N.fechaUltimoHitoLP(o);
+      return guardar("“" + o.titulo + "” actualizado." + (a.fecha !== undefined && ult && ult !== o.fecha_objetivo ? " Ojo: la fecha la pone su último hito (" + ult + "), como en la app." : ""), "Sueño " + o.titulo);
+    },
+  },
+);
+
+
+// ─── El corte del domingo 10:00, cuando la app todavía no lo hizo ──────────
+// Copia del efecto de la app (corte_objetivos + desagendarObjetivosSueltos):
+// los objetivos con día que no están acoplados a la rutina (o están
+// archivados) vuelven a "sin fecha"; los cumplidos y las recurrentes no se
+// tocan. Lo de la semana encima de la rutina (semana_overrides, actividades
+// de la semana) ya lo poda armarEstado al leer. Si nunca hubo corte, no hace
+// nada: la app anota el primero sin desagendar.
+function corteSemanalPendiente(datos, esDueno) {
+  const ultimo = datos["martin:corte_objetivos"];
+  if (!ultimo) return null;
+  const ahora = ahoraArgentina();
+  const N0 = crearNucleo({ esDueno });
+  const corteLocal = N0.ultimoCorteSemanal(ahora);
+  const corte = new Date(corteLocal.getTime() - DESFASE_AR_MIN * 60000).toISOString();   // como lo guarda el navegador
+  if (ultimo >= corte) return null;
+  const E = armarEstado(datos, { esDueno, ahora });
+  const sueltos = E.objetivos.filter((o) => !!(o && o.dia && !o.completado && !o.esRecurrente && o.recurrencia !== "mensual" &&
+    String(o.id).indexOf("rec-") !== 0 && (o.archivado || !N0.acopleVigente(o))));
+  const d = Object.assign({}, datos);
+  Object.defineProperty(d, "__updateTime", { value: datos.__updateTime, enumerable: false });
+  const claves = ["martin:corte_objetivos"];
+  d["martin:corte_objetivos"] = corte;
+  if (sueltos.length) {
+    const asg = copia(datos["martin:asignaciones"] || {});
+    sueltos.forEach((o) => { asg[o.id] = { dia: null, hora: null, quitado: true }; });
+    d["martin:asignaciones"] = asg; claves.push("martin:asignaciones");
+    const ids = new Set(sueltos.map((o) => String(o.id)));
+    const man = copia(datos["martin:objetivos_manuales"] || []);
+    let tocoMan = false;
+    man.forEach((m, i) => { if (ids.has(String(m.id))) { man[i] = Object.assign({}, m, { dia: null, hora: null, acople: null, acoples: null }); tocoMan = true; } });
+    if (tocoMan) { d["martin:objetivos_manuales"] = man; claves.push("martin:objetivos_manuales"); }
+  }
+  return { datos: d, claves, sueltos: sueltos.length };
+}
