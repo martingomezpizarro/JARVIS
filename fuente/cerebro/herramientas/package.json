@@ -1,0 +1,4 @@
+{ "name": "jarvis-construir-cerebro", "private": true, "type": "module",
+  "description": "Arma cerebro/jarvis-cerebro.js = fuente/cerebro.js + núcleo extraído de dashboard-martin.html",
+  "scripts": { "construir": "node construir_cerebro.mjs ../../dashboard-martin.html .." },
+  "dependencies": { "@babel/parser": "^7", "@babel/traverse": "^7" } }

@@ -1341,7 +1341,11 @@
        ================================================================== -->
   <script>
     (function () {
-      var SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+      // 2026-11-16: además de leer, Jarvis ESCRIBE sus avisos en un calendario
+      // propio ("Jarvis"), con alarma: así el celular avisa con la app cerrada.
+      // Hace falta el permiso completo del Calendario (leer + escribir).
+      var SCOPE = "https://www.googleapis.com/auth/calendar";
+      var SYNC = "martin:gcal_sync";        // { calId, eventos: { clave: {id, firma} }, ultima, error }
       var KEY = "martin:gcal";
       var TOK = "jarvis:gcal_token";
       var DIAS = 14;
@@ -1393,6 +1397,9 @@
           hora: todo ? null : p2(dIni.getHours()) + ":" + p2(dIni.getMinutes()),
           duracion: todo || !fin ? null : Math.max(5, Math.round((new Date(fin) - dIni) / 60000)),
           todoElDia: todo,
+          // Fin EXCLUSIVO de un evento de todo el día ("2026-10-12" → termina el 12
+          // sin incluirlo). Así un viaje del 10 al 12 aparece el 10 y el 11.
+          fechaFin: todo ? ((ev.end && ev.end.date) || null) : null,
           calendario: cal.summaryOverride || cal.summary || "",
           color: cal.backgroundColor || null,
           lugar: ev.location || "",
@@ -1400,8 +1407,10 @@
         };
       }
 
-      function api(ruta, tok) {
-        return fetch("https://www.googleapis.com/calendar/v3/" + ruta, { headers: { Authorization: "Bearer " + tok } })
+      function api(ruta, tok, metodo, cuerpo) {
+        var op = { method: metodo || "GET", headers: { Authorization: "Bearer " + tok } };
+        if (cuerpo) { op.headers["Content-Type"] = "application/json"; op.body = JSON.stringify(cuerpo); }
+        return fetch("https://www.googleapis.com/calendar/v3/" + ruta, op)
           .then(function (r) {
             return r.json().catch(function () { return {}; }).then(function (j) {
               if (r.ok) return j;
@@ -1469,7 +1478,7 @@
       function conectar() {
         var u = usuario();
         if (!u) { errorUlt = "Primero entrá a Jarvis con tu cuenta de Google."; avisar(); return Promise.reject(new Error(errorUlt)); }
-        var yaConectado = !!leer().conectado;
+        var yaConectado = !!leer().conectado && !!leer().escribe;
         var p = new firebase.auth.GoogleAuthProvider();
         p.addScope(SCOPE);
         var params = { login_hint: u.email || "", include_granted_scopes: "true" };
@@ -1480,9 +1489,9 @@
           var tok = r && r.credential && r.credential.accessToken;
           if (!tok) throw new Error("Google no devolvió el permiso del Calendario.");
           sessionStorage.setItem(TOK, JSON.stringify({ token: tok, uid: u.uid, exp: Date.now() + 55 * 60 * 1000 }));
-          var d = leer(); d.conectado = true; d.email = u.email || ""; guardar(d);
+          var d = leer(); d.conectado = true; d.escribe = true; d.email = u.email || ""; guardar(d);
           ocupado = false;
-          return actualizar();
+          return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
         }).catch(function (e) {
           ocupado = false;
           if (!errorUlt) errorUlt = explicar(e);
@@ -1492,7 +1501,10 @@
       }
 
       // Actualizar si el permiso sigue vivo; si venció, pedirlo de nuevo.
-      function refrescar() { return tokenVigente() ? actualizar() : conectar(); }
+      function refrescar() {
+        if (!tokenVigente()) return conectar();
+        return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
+      }
 
       function desconectar() {
         try { sessionStorage.removeItem(TOK); } catch (_) {}
@@ -1502,10 +1514,157 @@
       }
 
       function eventosDe(fechaISO) {
-        return (leer().eventos || []).filter(function (e) { return e.fecha === fechaISO; });
+        if (!fechaISO || !leer().conectado) return [];
+        return (leer().eventos || []).filter(function (e) {
+          if (!e) return false;
+          if (e.todoElDia && e.fechaFin) return e.fecha <= fechaISO && fechaISO < e.fechaFin;
+          return e.fecha === fechaISO;
+        });
+      }
+
+      // ── AVISOS → GOOGLE CALENDAR ──────────────────────────────────────────
+      // Cada marca de la campanita (window.JarvisNotif) se vuelve un evento con
+      // alarma en el calendario "Jarvis". La clave de la marca viaja en el
+      // evento (extendedProperties) y en martin:gcal_sync, así que la compu y
+      // el celular no duplican: si cambia la hora se actualiza, si se apaga el
+      // aviso se borra. Sólo corre con el permiso vivo (dura una hora): lo que
+      // cambie sin permiso se manda la próxima vez que se abra con permiso.
+      //   · rutina y bloques del día ("Monday::…") → NO van: decisión de Martín
+      //     (2026-11-16), la rutina no se carga en el Calendar
+      //   · objetivo semanal (obj::…)  → UN evento, el de esta semana
+      //   · evento con fecha           → ese día
+      //   · recurrente mensual         → se repite cada mes ese día
+      var DIAS_SEM = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      var RR_DIA = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+      var TZ = (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Argentina/Buenos_Aires"; } catch (_) { return "America/Argentina/Buenos_Aires"; } })();
+      var sincronizando = false, pendiente = false, timerSync = null;
+
+      function leerSync() { try { return JSON.parse(localStorage.getItem(SYNC) || "null") || {}; } catch (_) { return {}; } }
+      function guardarSync(o) {
+        var v = JSON.stringify(o);
+        if (window.storage && window.storage.set) window.storage.set(SYNC, v);
+        else { try { localStorage.setItem(SYNC, v); } catch (_) {} }
+      }
+      function sumarMin(fecha, hora, min) {
+        var p = fecha.split("-").map(Number), h = String(hora).split(":").map(Number);
+        var d = new Date(p[0], p[1] - 1, p[2], h[0] || 0, (h[1] || 0) + min);
+        return fechaLocal(d) + "T" + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":00";
+      }
+      // Fecha de un día de la semana EN LA SEMANA ACTUAL (que arranca el domingo).
+      function fechaDeDia(dia) {
+        var i = DIAS_SEM.indexOf(dia); if (i < 0) return null;
+        var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay() + i);
+        return fechaLocal(d);
+      }
+      function eventoDeMarca(clave, m, antGral) {
+        if (!m || !m.hora || m.prueba) return null;
+        var fecha = null, rrule = null;
+        if (m.diaMes) {
+          var hoy = new Date(); var d = new Date(hoy.getFullYear(), hoy.getMonth(), +m.diaMes);
+          if (d < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) d = new Date(hoy.getFullYear(), hoy.getMonth() + 1, +m.diaMes);
+          fecha = fechaLocal(d); rrule = "RRULE:FREQ=MONTHLY;BYMONTHDAY=" + (+m.diaMes);
+        } else if (m.fecha) {
+          fecha = m.fecha;
+        } else if (m.dia) {
+          if (String(clave).indexOf("obj::") !== 0) return null;   // rutina: no va al Calendar
+          fecha = fechaDeDia(m.dia);
+        }
+        if (!fecha) return null;
+        var dur = Math.max(5, +m.duracion || 30);
+        var ant = (m.ant === 0 || m.ant) ? +m.ant : antGral;
+        var ev = {
+          summary: m.titulo || "Actividad",
+          description: (m.area ? m.area + " · " : "") + "Aviso de Jarvis. Se maneja desde la campanita de Jarvis.",
+          start: { dateTime: sumarMin(fecha, m.hora, 0), timeZone: TZ },
+          end: { dateTime: sumarMin(fecha, m.hora, dur), timeZone: TZ },
+          reminders: { useDefault: false, overrides: [{ method: "popup", minutes: Math.max(0, Math.min(40320, ant)) }] },
+          extendedProperties: { private: { jarvis: String(clave) } }
+        };
+        if (rrule) ev.recurrence = [rrule];
+        return ev;
+      }
+      function asegurarCalendario(tok, st) {
+        if (st.calId) {
+          return api("calendars/" + encodeURIComponent(st.calId), tok).then(function () { return st.calId; }, function (e) {
+            if (e && (e.status === 404 || e.status === 410)) { st.calId = null; st.eventos = {}; return asegurarCalendario(tok, st); }
+            throw e;
+          });
+        }
+        return api("users/me/calendarList?maxResults=250", tok).then(function (l) {
+          var ya = (l.items || []).filter(function (c) { return c.summary === "Jarvis" && c.accessRole === "owner"; })[0];
+          if (ya) return ya.id;
+          return api("calendars", tok, "POST", { summary: "Jarvis", description: "Avisos que crea Jarvis. Apagalo acá para silenciarlos.", timeZone: TZ })
+            .then(function (c) { return c.id; });
+        }).then(function (id) { st.calId = id; return id; });
+      }
+
+      function sincronizarAvisos() {
+        var tok = tokenVigente(), d = leer(), N = window.JarvisNotif;
+        if (!tok || !d.conectado || !d.escribe || !N) return Promise.resolve(null);
+        if (sincronizando) { pendiente = true; return Promise.resolve(null); }
+        sincronizando = true;
+        var st = leerSync(); st.eventos = st.eventos || {};
+        var antGral = N.anticipacion();
+        var marcas = N.lista(), quiero = {};
+        Object.keys(marcas).forEach(function (k) {
+          try { if (typeof window.JarvisNotifSaltear === "function" && window.JarvisNotifSaltear(k, marcas[k])) return; } catch (_) {}
+          var ev = eventoDeMarca(k, marcas[k], antGral);
+          if (ev) quiero[k] = ev;
+        });
+        var hechos = 0;
+        return asegurarCalendario(tok, st).then(function (calId) {
+          var base = "calendars/" + encodeURIComponent(calId) + "/events";
+          var pasos = [];
+          // Borrar lo que ya no tiene aviso.
+          Object.keys(st.eventos).forEach(function (k) {
+            if (quiero[k]) return;
+            var e = st.eventos[k];
+            pasos.push(function () {
+              return api(base + "/" + encodeURIComponent(e.id), tok, "DELETE").catch(function (er) { if (!(er && (er.status === 404 || er.status === 410))) throw er; })
+                .then(function () { delete st.eventos[k]; hechos++; });
+            });
+          });
+          // Crear o actualizar lo que cambió.
+          Object.keys(quiero).forEach(function (k) {
+            var firma = JSON.stringify(quiero[k]), e = st.eventos[k];
+            if (e && e.firma === firma) return;
+            pasos.push(function () {
+              var req = e ? api(base + "/" + encodeURIComponent(e.id), tok, "PUT", quiero[k]).catch(function (er) {
+                if (er && (er.status === 404 || er.status === 410)) return api(base, tok, "POST", quiero[k]);
+                throw er;
+              }) : api(base, tok, "POST", quiero[k]);
+              return req.then(function (r) { st.eventos[k] = { id: r.id, firma: firma }; hechos++; });
+            });
+          });
+          // De a uno, para no chocar con el límite de Google.
+          return pasos.reduce(function (pr, f) { return pr.then(f); }, Promise.resolve());
+        }).then(function () {
+          st.ultima = new Date().toISOString(); st.error = ""; guardarSync(st);
+          return hechos;
+        }).catch(function (e) {
+          st.error = (e && e.status === 403) ? "SIN_PERMISO_ESCRITURA" : ((e && e.message) || "error");
+          if (e && e.status === 403) { var dd = leer(); dd.escribe = false; guardar(dd); }
+          if (e && e.status === 401) { try { sessionStorage.removeItem(TOK); } catch (_) {} }
+          guardarSync(st);
+          throw e;
+        }).finally(function () {
+          sincronizando = false; avisar();
+          if (pendiente) { pendiente = false; programarSync(); }
+        });
+      }
+      function programarSync() {
+        clearTimeout(timerSync);
+        timerSync = setTimeout(function () { sincronizarAvisos().catch(function () {}); }, 3000);
+      }
+      // Cada vez que cambia una campanita, se manda a Calendar (si hay permiso).
+      setTimeout(function () { if (window.JarvisNotif && window.JarvisNotif.onCambio) window.JarvisNotif.onCambio(programarSync); }, 0);
+      function estadoSync() {
+        var st = leerSync(), d = leer();
+        return { activo: !!(d.conectado && d.escribe), cuantos: Object.keys(st.eventos || {}).length, ultima: st.ultima || null, error: st.error || "" };
       }
 
       window.JarvisGCal = {
+        sincronizarAvisos: sincronizarAvisos, programarSync: programarSync, estadoSync: estadoSync,
         conectar: conectar, actualizar: actualizar, refrescar: refrescar, desconectar: desconectar,
         estado: estado, eventosDe: eventosDe, tokenVivo: function () { return !!tokenVigente(); },
         onCambio: function (cb) {
@@ -1626,6 +1785,9 @@
           var m = marcas[k];
           var objetivo = momentoDe(m, hk, f, antGral);
           if (objetivo == null) return;
+          // La app puede decir "este ya no va": objetivo cumplido, archivado,
+          // borrado o desagendado por el reinicio de la semana (2026-11-16).
+          try { if (typeof window.JarvisNotifSaltear === "function" && window.JarvisNotifSaltear(k, m)) return; } catch (_) {}
           var id = k + "|" + f;
           if (av[id]) return;
           var atraso = ahora - objetivo;
@@ -2539,7 +2701,7 @@ function getInicioDeSemana(date) {
   return d;
 }
 const getMondayOfWeek = getInicioDeSemana;
-const HORA_CORTE_SEMANAL = 13;
+const HORA_CORTE_SEMANAL = 10;
 function ultimoCorteSemanal(ahora) {
   const n = ahora ? new Date(ahora) : /* @__PURE__ */ new Date();
   const c = new Date(n);
@@ -2602,10 +2764,16 @@ function bloqueEsDeSemana(dayKey, blockId) {
   const b = bloqueCustomDe(dayKey, blockId);
   return !!(b && b.origen === "semana");
 }
-function acopleVigente(o) {
-  return !!(o && o.acople && o.acople.bloqueId && o.acople.dia && o.acople.dia === o.dia);
+function acoplesDe(o) {
+  if (!o) return [];
+  if (Array.isArray(o.acoples) && o.acoples.length) return o.acoples.filter((a) => a && a.bloqueId && a.dia);
+  if (o.acople && o.acople.bloqueId && o.acople.dia && o.acople.dia === o.dia) return [o.acople];
+  return [];
 }
-function buildDayAgenda(dayKey, objetivos, semKey, fechaISO) {
+function acopleVigente(o) {
+  return acoplesDe(o).length > 0;
+}
+function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
   const items = [];
   Object.entries(RUTINA_EXTRAS).forEach(([key, val]) => {
     const [d, h] = key.split("-");
@@ -2664,7 +2832,7 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO) {
       });
     });
   }
-  objetivos.filter((o) => o.dia === dayKey && o.hora && !o.completado && !acopleVigente(o)).forEach((o) => {
+  objetivos.filter((o) => o.dia === dayKey && o.hora && !o.completado && !o.archivado && !acopleVigente(o)).forEach((o) => {
     items.push({
       id: `obj-${o.id}`,
       hora: o.hora,
@@ -2826,12 +2994,14 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO) {
     finales.length = 0;
     Array.prototype.push.apply(finales, conSemana);
   }
-  const acoplados = (objetivos || []).filter((o) => acopleVigente(o) && o.dia === dayKey && !o.completado);
+  const acoplados = (objetivos || []).filter((o) => !o.completado && !o.archivado && acoplesDe(o).some((a) => a.dia === dayKey));
   if (acoplados.length) {
     const porBloque = {};
     acoplados.forEach((o) => {
-      const k = idBase(o.acople.bloqueId);
-      (porBloque[k] = porBloque[k] || []).push(o);
+      acoplesDe(o).filter((a) => a.dia === dayKey).forEach((a) => {
+        const k = idBase(a.bloqueId);
+        if (!(porBloque[k] = porBloque[k] || []).includes(o)) porBloque[k].push(o);
+      });
     });
     finales.forEach((it, i) => {
       const lista = porBloque[idBase(it.id)];
@@ -2915,6 +3085,26 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO) {
       const lista = delDia[idBase(it.id)];
       if (!lista || !lista.length) return;
       finales[i] = { ...it, subtareas: (it.subtareas || []).concat(lista.map((t) => ({ id: "td-" + t.id, titulo: t.titulo, hecha: !!t.hecha, deDia: true, c: t.c || "" }))) };
+    });
+  }
+  if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
+    window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
+      if (!ev || ev.todoElDia || !ev.hora) return;
+      finales.push({
+        id: "gcal-" + ev.id,
+        hora: ev.hora,
+        duracion: ev.duracion || 30,
+        titulo: ev.titulo,
+        subarea: ev.calendario || "Google Calendar",
+        area: "Google Calendar",
+        tipo: "gcal",
+        gcalColor: ev.color || null,
+        calendario: ev.calendario || "",
+        lugar: ev.lugar || "",
+        link: ev.link || "",
+        fecha: ev.fecha,
+        subtareas: []
+      });
     });
   }
   finales.sort((a, b) => timeToMinutes(a.hora) - timeToMinutes(b.hora));
@@ -3051,12 +3241,13 @@ function esHuerfanoObj(o, vig) {
   return false;
 }
 function objetivosVigentes(objetivos, taxonomia) {
+  const lista = (objetivos || []).filter((o) => o && !o.archivado);
   const vig = vigenciaDeTaxonomia(taxonomia);
-  if (!vig.hay) return objetivos || [];
-  return (objetivos || []).filter((o) => o.esRecurrente || !esHuerfanoObj(o, vig));
+  if (!vig.hay) return lista;
+  return lista.filter((o) => o.esRecurrente || !esHuerfanoObj(o, vig));
 }
 function pendientesDelDia(dayKey, objetivos) {
-  return (objetivos || []).filter((o) => o.dia === dayKey && !o.hora && !o.completado);
+  return (objetivos || []).filter((o) => o.dia === dayKey && !o.hora && !o.completado && !o.archivado);
 }
 function agruparPorSubarea(lista) {
   const map = {};
@@ -3229,7 +3420,31 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     const i = DIAS.findIndex((d) => d.key === selectedDay);
     return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
   }, [selectedDay, weekDates]);
-  const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel), [selectedDay, vista, rutinaTick, semKey, fechaSel]);
+  const [gcalVer, setGcalVer] = useState("");
+  useEffect(() => {
+    if (!window.JarvisGCal) return void 0;
+    return window.JarvisGCal.onCambio((st) => setGcalVer((st.conectado ? "1" : "0") + "|" + (st.ultima || "")));
+  }, []);
+  useEffect(() => {
+    const api = window.JarvisGCal;
+    if (!api) return void 0;
+    const tocar = () => {
+      const st = api.estado();
+      if (st.conectado && st.tokenVivo && !st.ocupado && (!st.ultima || Date.now() - new Date(st.ultima).getTime() > 15 * 6e4)) {
+        api.actualizar().catch(() => {
+        });
+      }
+    };
+    tocar();
+    const t = setInterval(tocar, 15 * 6e4);
+    return () => clearInterval(t);
+  }, []);
+  const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
+  const gcalTodoElDia = useMemo(
+    () => window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaSel).filter((e) => e.todoElDia) : [],
+    [fechaSel, gcalVer]
+  );
+  const colorBloqueDia = (b) => b.tipo === "gcal" ? b.gcalColor || "#4285F4" : colorDeBloque(b.area);
   const [addForm, setAddForm] = useState(false);
   const [editObjetivo, setEditObjetivo] = useState(null);
   const seccionesPorCategoria = useMemo(() => {
@@ -3335,7 +3550,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       /* @__PURE__ */ React.createElement("span", { className: "font-serif text-xl font-extrabold leading-tight tabular-nums" }, date.getDate()),
       isToday && !isSelected && /* @__PURE__ */ React.createElement("span", { className: "text-[9px]" }, "hoy")
     );
-  })), /* @__PURE__ */ React.createElement("div", { className: "flex items-end justify-between flex-wrap gap-2" }, /* @__PURE__ */ React.createElement("h2", { className: "font-serif text-4xl font-extrabold leading-none tracking-tight" }, DIAS[dayIdx].full, " ", dateObj.getDate(), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500 dark:text-neutral-400 text-xl font-semibold ml-2" }, "de ", dateObj.toLocaleDateString("es-AR", { month: "long" }))), esHoy && /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold text-neutral-500 dark:text-neutral-400 tabular-nums" }, "Ahora ", now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 lg:grid-cols-4 gap-3" }, /* @__PURE__ */ React.createElement("section", { className: "col-span-2 rounded-2xl p-5 sm:p-6 bg-jade-600 dark:bg-jade-500 text-white flex flex-col justify-between gap-4 min-h-[190px]" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2 text-xs font-bold uppercase tracking-widest" }, /* @__PURE__ */ React.createElement("span", { className: "w-2 h-2 rounded-full bg-amber-500" }), esHoy ? bActual ? "Ahora" : bSiguiente ? "Libre ahora \xB7 sigue" : "D\xEDa cumplido" : "Arranca"), bFoco && /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold tabular-nums" }, hhmm(bFoco.ini), " \u2013 ", hhmm(bFoco.fin))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "font-serif text-3xl sm:text-5xl font-extrabold leading-none tracking-tight break-words" }, bFoco ? bFoco.b.titulo : agenda.length ? "Terminaste el d\xEDa" : "D\xEDa libre"), bActual && /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 h-2.5 rounded-full bg-white/20 overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "h-full rounded-full bg-amber-500", style: { width: pctActual + "%" } })), /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold tabular-nums shrink-0" }, "quedan ", bActual.fin - currentMin, " min")), /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-3 flex-wrap mt-3" }, /* @__PURE__ */ React.createElement("span", { className: "text-sm opacity-90" }, bActual && bSiguiente ? `Sigue: ${bSiguiente.b.titulo} \xB7 ${hhmm(bSiguiente.ini)}` : bFoco ? bFoco.b.area : ""), bActual && toggleBloqueHecho && /* @__PURE__ */ React.createElement(
+  })), /* @__PURE__ */ React.createElement("div", { className: "flex items-end justify-between flex-wrap gap-2" }, /* @__PURE__ */ React.createElement("h2", { className: "font-serif text-4xl font-extrabold leading-none tracking-tight" }, DIAS[dayIdx].full, " ", dateObj.getDate(), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500 dark:text-neutral-400 text-xl font-semibold ml-2" }, "de ", dateObj.toLocaleDateString("es-AR", { month: "long" }))), esHoy && /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold text-neutral-500 dark:text-neutral-400 tabular-nums" }, "Ahora ", now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 lg:grid-cols-4 gap-3" }, /* @__PURE__ */ React.createElement("section", { className: "col-span-2 rounded-2xl p-5 sm:p-6 bg-jade-600 dark:bg-jade-500 text-white flex flex-col justify-between gap-4 min-h-[190px]" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2 text-xs font-bold uppercase tracking-widest" }, /* @__PURE__ */ React.createElement("span", { className: "w-2 h-2 rounded-full bg-amber-500" }), esHoy ? bActual ? "Ahora" : bSiguiente ? "Libre ahora \xB7 sigue" : "D\xEDa cumplido" : "Arranca"), bFoco && /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold tabular-nums" }, hhmm(bFoco.ini), " \u2013 ", hhmm(bFoco.fin))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "font-serif text-3xl sm:text-5xl font-extrabold leading-none tracking-tight break-words" }, bFoco ? bFoco.b.titulo : agenda.length ? "Terminaste el d\xEDa" : "D\xEDa libre"), bActual && /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3 mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 h-2.5 rounded-full bg-white/20 overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "h-full rounded-full bg-amber-500", style: { width: pctActual + "%" } })), /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold tabular-nums shrink-0" }, "quedan ", bActual.fin - currentMin, " min")), /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-3 flex-wrap mt-3" }, /* @__PURE__ */ React.createElement("span", { className: "text-sm opacity-90" }, bActual && bSiguiente ? `Sigue: ${bSiguiente.b.titulo} \xB7 ${hhmm(bSiguiente.ini)}` : bFoco ? bFoco.b.tipo === "gcal" ? "Google Calendar" + (bFoco.b.calendario ? " \xB7 " + bFoco.b.calendario : "") : bFoco.b.area : ""), bActual && toggleBloqueHecho && /* @__PURE__ */ React.createElement(
     "button",
     {
       onClick: () => toggleBloqueHecho(selectedDay, bActual.b.id),
@@ -3367,7 +3582,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     Math.floor(m / 60),
     "h"
   ))), /* @__PURE__ */ React.createElement("div", { className: "relative rounded-xl bg-neutral-100 dark:bg-neutral-800", style: { height: nCarriles * 44 + 12 } }, franja.map((x) => {
-    const col = colorDeBloque(x.b.area);
+    const col = colorBloqueDia(x.b);
     const esAhora = bActual && bActual.b.id === x.b.id;
     return /* @__PURE__ */ React.createElement(
       "div",
@@ -3455,12 +3670,12 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       seccionesPorCategoria,
       subseccionesPorSeccion
     }
-  ), agenda.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "text-center py-10 text-neutral-400 text-sm" }, "D\xEDa libre. Descans\xE1.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, agenda.map((b) => {
+  ), /* @__PURE__ */ React.createElement(GCalRenglonDia, { todoElDia: gcalTodoElDia }), agenda.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "text-center py-10 text-neutral-400 text-sm" }, "D\xEDa libre. Descans\xE1.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, agenda.map((b) => {
     const inicio = timeToMinutes(b.hora);
     const fin = inicio + b.duracion;
     const esActual = esHoy && currentMin >= inicio && currentMin < fin;
     const yaPaso = esHoy && currentMin >= fin;
-    const color = colorDeBloque(b.area);
+    const color = colorBloqueDia(b);
     return /* @__PURE__ */ React.createElement(
       BloqueTimeline,
       {
@@ -3473,7 +3688,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
         onToggleSub: (sid) => bloqueToggleSub(b, sid),
         hecho: esBloqueHecho ? esBloqueHecho(selectedDay, b.id) : false,
         onToggleHecho: toggleBloqueHecho ? () => toggleBloqueHecho(selectedDay, b.id) : null,
-        onEditar: onEditarBloque ? (cambios) => onEditarBloque(selectedDay, b.id, cambios) : null,
+        onEditar: onEditarBloque && b.tipo !== "gcal" ? (cambios) => onEditarBloque(selectedDay, b.id, cambios) : null,
         dayKey: selectedDay,
         onEditarObjetivo: (objetivoId) => {
           const o = objetivos.find((x) => x.id === objetivoId);
@@ -3651,6 +3866,33 @@ function aplicarAviso(clave, datos, aviso) {
     ant: aviso.ant === 0 || aviso.ant ? +aviso.ant : null
   });
 }
+function aplicarAvisoObjetivo(o, aviso) {
+  const N = window.JarvisNotif;
+  if (!N || !o || o.id == null) return;
+  const base = `obj::${o.id}`;
+  const acs = acoplesDe(o);
+  const franjas = acs.length ? acs.map((a) => ({ dia: a.dia, hora: a.hora || o.hora, duracion: a.duracion || o.duracion })) : [{ dia: o.dia, hora: o.hora, duracion: o.duracion }];
+  const titulo = itemTitulo(o) || o.tarea || o.subseccion || o.seccion || "Objetivo";
+  const av = aviso && aviso.avisar ? aviso : { avisar: false };
+  aplicarAviso(base, { titulo, hora: franjas[0].hora, dia: franjas[0].dia, area: o.categoria, duracion: franjas[0].duracion }, av);
+  const extra = /* @__PURE__ */ new Set();
+  franjas.slice(1).forEach((f) => {
+    const k = `${base}@${f.dia}@${f.hora}`;
+    extra.add(k);
+    aplicarAviso(k, { titulo, hora: f.hora, dia: f.dia, area: o.categoria, duracion: f.duracion }, av);
+  });
+  Object.keys(N.lista()).forEach((k) => {
+    if (k.indexOf(base + "@") === 0 && !extra.has(k)) N.desmarcar(k);
+  });
+}
+function quitarAvisoObjetivo(id) {
+  const N = window.JarvisNotif;
+  if (!N || id == null) return;
+  const base = `obj::${id}`;
+  Object.keys(N.lista()).forEach((k) => {
+    if (k === base || k.indexOf(base + "@") === 0) N.desmarcar(k);
+  });
+}
 function CampoAviso({ avisar, setAvisar, ant, setAnt, hayHora, nota }) {
   const N = window.JarvisNotif;
   const [permiso, setPermiso] = useState(N && N.soportado() ? N.permiso() : "no-soportado");
@@ -3802,6 +4044,35 @@ function Campanita({ clave, datos, size = 13, className = "" }) {
     /* @__PURE__ */ React.createElement(Bell, { size, fill: activa ? "currentColor" : "none" })
   );
 }
+function GCalRenglonDia({ todoElDia }) {
+  const api = window.JarvisGCal;
+  const [st, setSt] = useState(() => api ? api.estado() : null);
+  useEffect(() => api ? api.onCambio(setSt) : void 0, []);
+  if (!api || !st || !st.conectado) return null;
+  const ultima = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : null;
+  const vieja = !st.ultima || Date.now() - new Date(st.ultima).getTime() > 3 * 36e5;
+  return /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl px-3.5 py-2.5 bg-white dark:bg-neutral-900 flex items-center gap-2 flex-wrap text-[12px]" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-1.5 font-semibold text-neutral-700 dark:text-neutral-200 shrink-0" }, /* @__PURE__ */ React.createElement(Calendar, { size: 13 }), " Google Calendar"), todoElDia.map((e) => /* @__PURE__ */ React.createElement(
+    "span",
+    {
+      key: e.id,
+      className: "px-2 py-0.5 rounded-full text-[11.5px] font-medium",
+      style: { background: (e.color || "#4285F4") + "26", color: "var(--text-primary)", border: "0.5px solid " + (e.color || "#4285F4") },
+      title: (e.calendario ? e.calendario + " \xB7 " : "") + "todo el d\xEDa"
+    },
+    e.titulo
+  )), /* @__PURE__ */ React.createElement("span", { className: `ml-auto flex items-center gap-2 ${vieja ? "text-amber-700 dark:text-amber-400" : "text-neutral-500"}` }, st.error && st.error !== "API_APAGADA" ? st.error : st.error === "API_APAGADA" ? "Falta habilitar la API de Calendar (ver Cuenta y datos)." : ultima ? "Le\xEDdo " + ultima : "Sin leer todav\xEDa", /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      onClick: () => api.refrescar().catch(() => {
+      }),
+      disabled: st.ocupado,
+      className: "flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50"
+    },
+    /* @__PURE__ */ React.createElement(RefreshCw, { size: 12, className: st.ocupado ? "animate-spin" : "" }),
+    " ",
+    st.ocupado ? "Leyendo\u2026" : "Actualizar"
+  )));
+}
 function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSub, hecho, onToggleHecho, onEditar, onEditarObjetivo, dayKey }) {
   const esDeSemana = bloque.tipo === "custom" && bloqueEsDeSemana(dayKey, bloque.id);
   const violetTareas = bloque.subareas ? bloque.subareas.flatMap((sa) => sa.tareas || []) : [];
@@ -3859,8 +4130,18 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
           style: { accentColor: color }
         }
       ),
-      /* @__PURE__ */ React.createElement("div", { className: "flex-1 min-w-0 self-center" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-baseline gap-2.5 min-w-0" }, /* @__PURE__ */ React.createElement("span", { className: `text-sm font-mono font-medium shrink-0 ${tachado ? "line-through" : ""}`, style: { color } }, bloque.hora), /* @__PURE__ */ React.createElement("span", { className: `font-medium leading-snug min-w-0 ${tachado ? "line-through text-neutral-400" : "text-neutral-900 dark:text-neutral-100"}` }, bloque.titulo), esActual && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] px-1.5 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-200 font-medium shrink-0" }, "AHORA")), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1.5 flex-wrap mt-1 text-[11px] text-neutral-500" }, /* @__PURE__ */ React.createElement("span", null, bloque.duracion, " min"), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement(AreaIcon, { area: bloque.area, size: 11 }), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400" }, bloque.area), bloque.tipo === "objetivo" && (bloque.seccion || bloque.subseccion) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement("span", null, bloque.seccion, bloque.subseccion ? ` \u203A ${bloque.subseccion}` : "")), tieneSubtareas && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement("span", { className: `flex items-center gap-1 ${todasHechas ? "text-green-600 font-medium" : ""}` }, hechas, "/", totalSubtareas, " subtareas", todasHechas && " \u2713", /* @__PURE__ */ React.createElement(ChevronDown, { size: 12, className: `transition-transform ${expandido ? "rotate-180" : ""}` })))), bloque.descripcion && /* @__PURE__ */ React.createElement("p", { className: "text-xs text-neutral-500 dark:text-neutral-400 mt-1 whitespace-pre-line leading-snug" }, bloque.descripcion)),
-      /* @__PURE__ */ React.createElement(
+      /* @__PURE__ */ React.createElement("div", { className: "flex-1 min-w-0 self-center" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-baseline gap-2.5 min-w-0" }, /* @__PURE__ */ React.createElement("span", { className: `text-sm font-mono font-medium shrink-0 ${tachado ? "line-through" : ""}`, style: { color } }, bloque.hora), /* @__PURE__ */ React.createElement("span", { className: `font-medium leading-snug min-w-0 ${tachado ? "line-through text-neutral-400" : "text-neutral-900 dark:text-neutral-100"}` }, bloque.titulo), esActual && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] px-1.5 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-200 font-medium shrink-0" }, "AHORA")), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-1.5 flex-wrap mt-1 text-[11px] text-neutral-500" }, /* @__PURE__ */ React.createElement("span", null, bloque.duracion, " min"), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), bloque.tipo === "gcal" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Calendar, { size: 11 }), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400" }, "Google Calendar", bloque.calendario ? " \xB7 " + bloque.calendario : ""), bloque.lugar && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement("span", { className: "truncate max-w-[220px]" }, bloque.lugar)), bloque.link && /* @__PURE__ */ React.createElement(
+        "a",
+        {
+          href: bloque.link,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          onClick: (e) => e.stopPropagation(),
+          className: "underline hover:text-amber-600"
+        },
+        "Abrir"
+      )) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(AreaIcon, { area: bloque.area, size: 11 }), /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400" }, bloque.area)), bloque.tipo === "objetivo" && (bloque.seccion || bloque.subseccion) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement("span", null, bloque.seccion, bloque.subseccion ? ` \u203A ${bloque.subseccion}` : "")), tieneSubtareas && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-300 dark:text-neutral-700" }, "\xB7"), /* @__PURE__ */ React.createElement("span", { className: `flex items-center gap-1 ${todasHechas ? "text-green-600 font-medium" : ""}` }, hechas, "/", totalSubtareas, " subtareas", todasHechas && " \u2713", /* @__PURE__ */ React.createElement(ChevronDown, { size: 12, className: `transition-transform ${expandido ? "rotate-180" : ""}` })))), bloque.descripcion && /* @__PURE__ */ React.createElement("p", { className: "text-xs text-neutral-500 dark:text-neutral-400 mt-1 whitespace-pre-line leading-snug" }, bloque.descripcion)),
+      bloque.tipo !== "gcal" && /* @__PURE__ */ React.createElement(
         Campanita,
         {
           clave: bloque.tipo === "evento" ? `evt::${bloque.eventoId}` : `${dayKey}::${bloque.id}`,
@@ -4140,9 +4421,9 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
         if (confirm(
           `Reiniciar la semana
 
-Se van a borrar ${n} cosa(s) que creaste o cambiaste desde Semana / Mi d\xEDa.
+Se van a limpiar ${n} cosa(s): actividades sueltas y concreciones de esta semana, y los objetivos agendados que no est\xE1n acoplados a una franja de la rutina (vuelven a Obj. semanales sin fecha, no se borran).
 
-NO se toca: la Rutina ni los Objetivos semanales.
+Queda: la Rutina y los objetivos acoplados a ella.
 
 \xBFSeguimos?`
         )) {
@@ -4151,7 +4432,7 @@ NO se toca: la Rutina ni los Objetivos semanales.
           setCreando(null);
         }
       },
-      title: "Borra las actividades que creaste desde Semana y las concreciones de esta semana. La rutina y los objetivos semanales quedan intactos.",
+      title: "Deja la semana en la rutina pura: borra actividades sueltas y concreciones, y desagenda los objetivos que no est\xE9n acoplados a una franja de la rutina.",
       className: "text-xs px-2.5 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-red-600 hover:border-red-300 flex items-center gap-1.5 transition-colors"
     },
     /* @__PURE__ */ React.createElement(RefreshCw, { size: 12 }),
@@ -4190,7 +4471,7 @@ NO se toca: la Rutina ni los Objetivos semanales.
         className: "ml-auto shrink-0 text-[11px] px-2 py-0.5 rounded border border-sky-400/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100/60 dark:hover:bg-sky-900/30"
       },
       x.estado === "mantenida" ? "Correrla" : "Dejala como en la rutina"
-    ))))), /* @__PURE__ */ React.createElement("div", { className: "text-[11px] text-neutral-500" }, "Se borra solo el domingo a las 13:00, cuando rearm\xE1s la semana. La rutina no se toca."));
+    ))))), /* @__PURE__ */ React.createElement("div", { className: "text-[11px] text-neutral-500" }, "Se borra solo el domingo a las 10:00, cuando rearm\xE1s la semana. Queda la rutina y los objetivos acoplados a ella."));
   })(), editando && /* @__PURE__ */ React.createElement(
     BloqueEditForm,
     {
@@ -4389,8 +4670,18 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
             muerta && /* @__PURE__ */ React.createElement("span", { title: `\xC1rea obsoleta: ${bloque.area}` }, "\u26A0 "),
             esObjetivo && /* @__PURE__ */ React.createElement("span", { title: "Objetivo semanal \u2014 manda sobre la rutina" }, "\u2605 "),
             (bloque.objetivosAcoplados || []).length > 0 && /* @__PURE__ */ React.createElement("span", { title: `Objetivo semanal en tu franja de "${bloque.acopladoDe}" \u2014 la rutina no se movi\xF3` }, "\u25C6 "),
-            titulo
-          ), contexto && rowSpan >= 5 && /* @__PURE__ */ React.createElement(
+            (bloque.objetivosAcoplados || []).length > 1 && rowSpan >= 5 ? bloque.acopladoDe : titulo
+          ), (bloque.objetivosAcoplados || []).length > 1 && rowSpan >= 5 && /* @__PURE__ */ React.createElement("ul", { style: { margin: "1px 0 2px", padding: 0, listStyle: "none" } }, bloque.objetivosAcoplados.map((oa) => /* @__PURE__ */ React.createElement(
+            "li",
+            {
+              key: oa.id,
+              className: "truncate",
+              title: oa.titulo,
+              style: { color: "inherit", fontSize: rowSpan <= 8 ? 9 : 10, lineHeight: "12px", fontWeight: 500 }
+            },
+            "\u25C6 ",
+            oa.titulo
+          ))), contexto && rowSpan >= 5 && /* @__PURE__ */ React.createElement(
             "div",
             {
               className: "truncate",
@@ -5635,7 +5926,7 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
   const [dia, setDia] = useState((inicial == null ? void 0 : inicial.dia) || "");
   const [hora, setHora] = useState((inicial == null ? void 0 : inicial.hora) || "");
   const [duracion, setDuracion] = useState((inicial == null ? void 0 : inicial.duracion) || 60);
-  const [acople, setAcople] = useState((inicial == null ? void 0 : inicial.acople) || null);
+  const [acoples, setAcoples] = useState(() => acoplesDe(inicial));
   const [prioridad, setPrioridad] = useState((inicial == null ? void 0 : inicial.prioridad) || "semanal");
   const [recurrencia, setRecurrencia] = useState((inicial == null ? void 0 : inicial.recurrencia) || "una_vez");
   const [fechaMes, setFechaMes] = useState((inicial == null ? void 0 : inicial.fecha_mes) || "");
@@ -5653,16 +5944,18 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
   const franjasFuertes = franjas.filter((f) => f.nivel >= 2);
   const franjasVisibles = verTodasFranjas ? franjas : franjasFuertes.length ? franjasFuertes : franjas.slice(0, 6);
   const durTxt = (m) => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}'` : ""}` : `${m}'`;
+  const ordenDia = (k) => DIAS.findIndex((d) => d.key === k);
+  const esElegida = (f) => acoples.some((a) => a.bloqueId === f.bloqueId && a.dia === f.dia);
   const elegirFranja = (f) => {
-    if (acople && acople.bloqueId === f.bloqueId && acople.dia === f.dia) {
-      setAcople(null);
-      return;
+    const next = esElegida(f) ? acoples.filter((a) => !(a.bloqueId === f.bloqueId && a.dia === f.dia)) : [...acoples, { dia: f.dia, bloqueId: f.bloqueId, titulo: f.titulo, hora: f.hora, duracion: f.duracion }].sort((x, y) => ordenDia(x.dia) - ordenDia(y.dia) || String(x.hora || "").localeCompare(String(y.hora || "")));
+    setAcoples(next);
+    if (next.length) {
+      setDia(next[0].dia);
+      setHora(next[0].hora);
+      setDuracion(next[0].duracion);
     }
-    setDia(f.dia);
-    setHora(f.hora);
-    setDuracion(f.duracion);
-    setAcople({ dia: f.dia, bloqueId: f.bloqueId, titulo: f.titulo });
   };
+  const acople = acoples[0] || null;
   function handleGuardar() {
     if (!tarea && !subseccion) {
       alert("Ingres\xE1 al menos una tarea o subsecci\xF3n");
@@ -5683,7 +5976,7 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
     const subtareas = subText.split("\n").map((t) => t.trim()).filter(Boolean).map((t, i) => ({ id: `os-${i}-${t.slice(0, 24)}`, titulo: t, hecha: !!hechaPorTitulo[t] }));
     const aviso = { avisar: !!avisar && !!hora && !!dia, ant: antAviso };
     if (inicial && inicial.id) {
-      aplicarAviso(`obj::${inicial.id}`, { titulo: tarea || subseccion || seccion, hora, dia, area: categoria, duracion }, aviso);
+      aplicarAvisoObjetivo({ id: inicial.id, tarea, subseccion, seccion, categoria, dia, hora, duracion, acoples: acoples.length ? acoples : null }, aviso);
     }
     onGuardar({
       categoria,
@@ -5695,7 +5988,8 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
       dia: dia || null,
       hora: hora || null,
       duracion: hora ? Math.max(5, Number(duracion) || 60) : null,
-      acople: acople && acople.dia === dia ? acople : null,
+      acoples: acoples.length ? acoples : null,
+      acople: acoples[0] || null,
       prioridad,
       recurrencia,
       fecha_mes: recurrencia === "mensual" ? fechaMes : null,
@@ -5752,8 +6046,8 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
       placeholder: "Armar el \xEDndice\nJuntar la bibliograf\xEDa\nMandarlo a revisi\xF3n",
       className: "w-full px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm resize-y font-mono"
     }
-  )), franjas.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "rounded-lg border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-neutral-900 p-2.5 space-y-2" }, /* @__PURE__ */ React.createElement("div", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400" }, "Tu rutina ya le dedica horas a esto", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, " \u2014 eleg\xED una y el objetivo se mete ah\xED")), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap gap-1.5" }, franjasVisibles.map((f) => {
-    const sel = !!(acople && acople.bloqueId === f.bloqueId && acople.dia === f.dia);
+  )), franjas.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "rounded-lg border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-neutral-900 p-2.5 space-y-2" }, /* @__PURE__ */ React.createElement("div", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400" }, "Tu rutina ya le dedica horas a esto", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, " \u2014 eleg\xED una o varias y el objetivo se mete ah\xED")), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap gap-1.5" }, franjasVisibles.map((f) => {
+    const sel = esElegida(f);
     return /* @__PURE__ */ React.createElement(
       "button",
       {
@@ -5782,13 +6076,16 @@ Coincide con ${ETIQUETA_COINCIDENCIA[f.nivel]}.${sel ? "\n\nClick de nuevo para 
     franjas.length - franjasVisibles.length,
     " franjas de ",
     categoria
-  ), acople ? /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-amber-700 dark:text-amber-300" }, "Se acopla a esa franja: en ", /* @__PURE__ */ React.createElement("strong", null, "Semana"), " vas a ver tu bloque de siempre (", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, acople.titulo), ") con el nombre de este objetivo. No se pisa ni se corre nada. ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, "Click de nuevo en la franja para soltarla.")) : /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500" }, "Si no eleg\xEDs ninguna y pon\xE9s d\xEDa y hora a mano, el objetivo ocupa su propia franja.")), /* @__PURE__ */ React.createElement("div", { className: "jarvis-form-3 grid grid-cols-3 gap-2" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1 block" }, "5. D\xEDa ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, "(opcional)")), /* @__PURE__ */ React.createElement(
+  ), acoples.length ? /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-amber-700 dark:text-amber-300" }, acoples.length === 1 ? "Se acopla a esa franja" : `Se acopla a ${acoples.length} franjas (${acoples.map((a) => {
+    var _a2;
+    return ((_a2 = (DIAS.find((d) => d.key === a.dia) || {}).full) == null ? void 0 : _a2.slice(0, 3)) + " " + (a.hora || "");
+  }).join(", ")})`, ": en ", /* @__PURE__ */ React.createElement("strong", null, "Semana"), " vas a ver tu bloque de siempre (", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, Array.from(new Set(acoples.map((a) => a.titulo))).join(", ")), ") con el nombre de este objetivo. No se pisa ni se corre nada. ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, "Pod\xE9s sumar m\xE1s franjas; click de nuevo en una para soltarla.")) : /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500" }, "Si no eleg\xEDs ninguna y pon\xE9s d\xEDa y hora a mano, el objetivo ocupa su propia franja.")), /* @__PURE__ */ React.createElement("div", { className: "jarvis-form-3 grid grid-cols-3 gap-2" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1 block" }, "5. D\xEDa ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, "(opcional)")), /* @__PURE__ */ React.createElement(
     "select",
     {
       value: dia,
       onChange: (e) => {
         setDia(e.target.value);
-        setAcople(null);
+        setAcoples([]);
       },
       className: "w-full px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm"
     },
@@ -5801,7 +6098,7 @@ Coincide con ${ETIQUETA_COINCIDENCIA[f.nivel]}.${sel ? "\n\nClick de nuevo para 
       value: hora,
       onChange: (e) => {
         setHora(e.target.value);
-        setAcople(null);
+        setAcoples([]);
       },
       className: "w-full px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm"
     }
@@ -5848,13 +6145,36 @@ Coincide con ${ETIQUETA_COINCIDENCIA[f.nivel]}.${sel ? "\n\nClick de nuevo para 
       onChange: (e) => setFechaMes(e.target.value),
       className: "px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm"
     }
-  ), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-neutral-500" }, fechaMes ? `Se repite el d\xEDa ${parseInt(fechaMes.slice(8, 10), 10)} de cada mes${hora ? ` a las ${hora}` : ""}.` : "Eleg\xED una fecha del calendario \u2014 su d\xEDa del mes ser\xE1 el que se repita."))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1 block" }, "Vincular a Largo plazo ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, "(opcional \u2014 al completar el objetivo se marca el hito y avanza el %)")), /* @__PURE__ */ React.createElement("select", { value: lpId, onChange: (e) => {
-    setLpId(e.target.value);
-    setLpHitoId("");
-  }, className: "w-full px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm" }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Sin vincular"), (lpObjetivos || []).map((lp) => /* @__PURE__ */ React.createElement("option", { key: lp.id, value: lp.id }, lp.area, " \u2014 ", lp.titulo))), lpId && (() => {
+  ), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-neutral-500" }, fechaMes ? `Se repite el d\xEDa ${parseInt(fechaMes.slice(8, 10), 10)} de cada mes${hora ? ` a las ${hora}` : ""}.` : "Eleg\xED una fecha del calendario \u2014 su d\xEDa del mes ser\xE1 el que se repita."))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { className: "text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1 block" }, "Vincular a Largo plazo ", /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 font-normal" }, "(opcional \u2014 al completar el objetivo se marca el hito y avanza el %)")), (() => {
+    const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    const todos = lpObjetivos || [];
+    const vigentes = todos.filter((x) => x.vivo !== false && !x.completado);
+    const actual = lpId && !vigentes.some((x) => x.id === lpId) ? todos.find((x) => x.id === lpId) : null;
+    const ruta = (x) => [x.seccion, x.subseccion].filter(Boolean).join(" \u203A ");
+    const etiqueta = (x, conArea) => {
+      const r = [conArea ? x.area : null, ruta(x)].filter(Boolean).join(" \u203A ");
+      return (r ? r + " \u2014 " : "") + x.titulo;
+    };
+    const mismaArea = (x) => !!categoria && norm(x.area) === norm(categoria);
+    const mismaSec = (x) => mismaArea(x) && !!seccion && (norm(x.seccion) === norm(seccion) || norm(x.subseccion) === norm(seccion));
+    const mismaSub = (x) => mismaSec(x) && !!subseccion && (norm(x.subseccion) === norm(subseccion) || norm(x.titulo) === norm(subseccion));
+    const sugeridos = vigentes.filter((x) => mismaSec(x)).sort((a, b) => (mismaSub(b) ? 1 : 0) - (mismaSub(a) ? 1 : 0));
+    const ids = new Set(sugeridos.map((x) => x.id));
+    const porArea = {};
+    vigentes.filter((x) => !ids.has(x.id)).forEach((x) => {
+      const k = x.area || "Sin \xE1rea";
+      (porArea[k] = porArea[k] || []).push(x);
+    });
+    const areasOrden = Object.keys(porArea).sort((a, b) => (mismaArea({ area: b }) ? 1 : 0) - (mismaArea({ area: a }) ? 1 : 0));
+    const ocultos = todos.length - vigentes.length;
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("select", { value: lpId, onChange: (e) => {
+      setLpId(e.target.value);
+      setLpHitoId("");
+    }, className: "w-full px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm" }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Sin vincular"), actual && /* @__PURE__ */ React.createElement("option", { value: actual.id }, etiqueta(actual, true), " (cumplido o fuera de I have a dream)"), sugeridos.length > 0 && /* @__PURE__ */ React.createElement("optgroup", { label: "De " + [categoria, seccion].filter(Boolean).join(" \u203A ") }, sugeridos.map((x) => /* @__PURE__ */ React.createElement("option", { key: x.id, value: x.id }, etiqueta(x, false)))), areasOrden.map((a) => /* @__PURE__ */ React.createElement("optgroup", { key: a, label: a }, porArea[a].map((x) => /* @__PURE__ */ React.createElement("option", { key: x.id, value: x.id }, etiqueta(x, false)))))), sugeridos.length === 0 && !!seccion && vigentes.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500 mt-1" }, "No hay objetivos de largo plazo en ", [categoria, seccion].filter(Boolean).join(" \u203A "), ": se muestran todos, por \xE1rea."), ocultos > 0 && /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-400 mt-1" }, "No se ofrecen ", ocultos, " ", ocultos === 1 ? "objetivo cumplido o que qued\xF3" : "objetivos cumplidos o que quedaron", " sin \xE1rea/secci\xF3n en I have a dream."));
+  })(), lpId && (() => {
     const lpSel = (lpObjetivos || []).find((x) => x.id === lpId);
-    const hitos = lpSel && lpSel.hitos || [];
-    return /* @__PURE__ */ React.createElement("select", { value: lpHitoId, onChange: (e) => setLpHitoId(e.target.value), className: "w-full mt-1.5 px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm" }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Eleg\xED el hito que avanza (opcional)"), hitos.map((h) => /* @__PURE__ */ React.createElement("option", { key: h.id, value: h.id }, h.titulo)));
+    const hitos = (lpSel && lpSel.hitos || []).filter((h) => h.id === lpHitoId || !hitoCompleto(h));
+    return /* @__PURE__ */ React.createElement("select", { value: lpHitoId, onChange: (e) => setLpHitoId(e.target.value), className: "w-full mt-1.5 px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 text-sm" }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Eleg\xED el hito que avanza (opcional)"), hitos.map((h) => /* @__PURE__ */ React.createElement("option", { key: h.id, value: h.id }, h.titulo, h.fecha_objetivo ? " \xB7 " + fmtFechaLP(h.fecha_objetivo) : "")));
   })()), /* @__PURE__ */ React.createElement("div", { className: "flex gap-2 pt-2" }, /* @__PURE__ */ React.createElement(
     "button",
     {
@@ -6346,6 +6666,7 @@ function JarvisVozBoton({ agregarEvento, taxonomia, esMobile, objetivos, lpModel
         hora: p.hora || null,
         duracion: p.hora ? 60 : null,
         acople: null,
+        acoples: null,
         prioridad: "semanal",
         recurrencia: "una_vez",
         fecha_mes: null,
@@ -8585,8 +8906,10 @@ function PanelObjetivoLP({ modelo, inicial, padreSugerido, onGuardar, onCancelar
   const [meta, setMeta] = useState((inicial == null ? void 0 : inicial.meta) != null ? String(inicial.meta) : "");
   const [importancia, setImportancia] = useState((inicial == null ? void 0 : inicial.importancia) || "media");
   const [cumplido, setCumplido] = useState(!!(inicial == null ? void 0 : inicial.completado));
-  const [hitosText, setHitosText] = useState("");
+  const [hitosNuevos, setHitosNuevos] = useState([{ titulo: "", fecha: "" }]);
   const [error, setError] = useState("");
+  const fechasHitos = (inicial ? (inicial.hitos || []).map((h) => h.fecha_objetivo) : hitosNuevos.map((h) => h.titulo.trim() ? h.fecha : "")).filter(Boolean).map((f) => String(f).slice(0, 10)).sort();
+  const fechaDeHitos = fechasHitos.length ? fechasHitos[fechasHitos.length - 1] : null;
   const secs = ordLP((modelo.secciones || []).filter((s) => s.areaId === areaId));
   const subs = ordLP((modelo.subsecciones || []).filter((s) => s.seccionId === seccionId));
   const areaTok = (areas.find((a) => a.id === areaId) || {}).colorToken;
@@ -8606,7 +8929,7 @@ function PanelObjetivoLP({ modelo, inicial, padreSugerido, onGuardar, onCancelar
       padreId,
       titulo: titulo.trim(),
       descripcion: descripcion.trim(),
-      fecha_objetivo: fecha || null,
+      fecha_objetivo: fechaDeHitos || fecha || null,
       unidad: unidad.trim(),
       meta: meta.trim() ? Number(meta) : null,
       importancia,
@@ -8617,7 +8940,7 @@ function PanelObjetivoLP({ modelo, inicial, padreSugerido, onGuardar, onCancelar
       onGuardar({ ...inicial, ...comun, origenTexto: "" });
       return;
     }
-    const hitos = hitosText.split("\n").map((s) => s.trim()).filter(Boolean).map((t) => ({ id: uidLP("h"), titulo: t, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }));
+    const hitos = hitosNuevos.filter((h) => h.titulo.trim()).map((h) => ({ id: uidLP("h"), titulo: h.titulo.trim(), fecha_objetivo: h.fecha || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }));
     onGuardar({ id: uidLP("o"), ...comun, valor: 0, hitos, orden: 9999 });
   }
   const pill = (activo, tok) => ({
@@ -8645,16 +8968,38 @@ function PanelObjetivoLP({ modelo, inicial, padreSugerido, onGuardar, onCancelar
   )))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3", style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Secci\xF3n"), /* @__PURE__ */ React.createElement("select", { value: seccionId, onChange: (e) => {
     setSeccionId(e.target.value);
     setSubId("");
-  }, style: lpInputStyle }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Sin secci\xF3n"), secs.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.nombre)))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Subsecci\xF3n"), /* @__PURE__ */ React.createElement("select", { value: subId, onChange: (e) => setSubId(e.target.value), style: lpInputStyle, disabled: !seccionId }, /* @__PURE__ */ React.createElement("option", { value: "" }, seccionId ? "Sin subsecci\xF3n" : "Eleg\xED una secci\xF3n primero"), subs.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.nombre))))), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Objetivo"), /* @__PURE__ */ React.createElement(LpInput, { value: titulo, onChange: (e) => setTitulo(e.target.value), placeholder: "Completar el curso de Teor\xEDa Moderna del Portafolio" })), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Descripci\xF3n"), /* @__PURE__ */ React.createElement(LpInput, { value: descripcion, onChange: (e) => setDescripcion(e.target.value), placeholder: "\xBFC\xF3mo se ve cuando est\xE9 cumplido?" })), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3", style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Fecha objetivo"), /* @__PURE__ */ React.createElement(LpInput, { type: "date", value: fecha, onChange: (e) => setFecha(e.target.value) })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Unidad de medida"), /* @__PURE__ */ React.createElement(LpInput, { value: unidad, onChange: (e) => setUnidad(e.target.value), placeholder: "p\xE1ginas" })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Meta"), /* @__PURE__ */ React.createElement(LpInput, { type: "number", value: meta, onChange: (e) => setMeta(e.target.value), placeholder: "100" }))), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Prioridad"), /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5" }, ["alta", "media", "baja"].map((k) => /* @__PURE__ */ React.createElement("button", { key: k, type: "button", onClick: () => setImportancia(k), style: pill(importancia === k, null) }, k === "alta" ? "Alta" : k === "media" ? "Media" : "Baja")))), !inicial && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Hitos, uno por l\xEDnea"), /* @__PURE__ */ React.createElement(
-    "textarea",
+  }, style: lpInputStyle }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Sin secci\xF3n"), secs.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.nombre)))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Subsecci\xF3n"), /* @__PURE__ */ React.createElement("select", { value: subId, onChange: (e) => setSubId(e.target.value), style: lpInputStyle, disabled: !seccionId }, /* @__PURE__ */ React.createElement("option", { value: "" }, seccionId ? "Sin subsecci\xF3n" : "Eleg\xED una secci\xF3n primero"), subs.map((s) => /* @__PURE__ */ React.createElement("option", { key: s.id, value: s.id }, s.nombre))))), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Objetivo"), /* @__PURE__ */ React.createElement(LpInput, { value: titulo, onChange: (e) => setTitulo(e.target.value), placeholder: "Completar el curso de Teor\xEDa Moderna del Portafolio" })), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Descripci\xF3n"), /* @__PURE__ */ React.createElement(LpInput, { value: descripcion, onChange: (e) => setDescripcion(e.target.value), placeholder: "\xBFC\xF3mo se ve cuando est\xE9 cumplido?" })), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-3 gap-3", style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Fecha objetivo"), fechaDeHitos ? /* @__PURE__ */ React.createElement(
+    "div",
     {
-      value: hitosText,
-      onChange: (e) => setHitosText(e.target.value),
-      rows: 3,
-      placeholder: "Leer el material del m\xF3dulo 1\nResolver la pr\xE1ctica\nRendir el final",
-      style: { ...lpInputStyle, height: "auto", padding: 10, lineHeight: 1.5 }
+      style: { ...lpInputStyle, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontVariantNumeric: "tabular-nums" },
+      title: "La fecha del objetivo es la del \xFAltimo hito. Cambiala desde los hitos."
+    },
+    /* @__PURE__ */ React.createElement("span", null, fmtFechaLP(fechaDeHitos)),
+    /* @__PURE__ */ React.createElement("span", { style: { fontSize: 11, color: "var(--text-muted)" } }, "seg\xFAn el \xFAltimo hito")
+  ) : /* @__PURE__ */ React.createElement(LpInput, { type: "date", value: fecha, onChange: (e) => setFecha(e.target.value) })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Unidad de medida"), /* @__PURE__ */ React.createElement(LpInput, { value: unidad, onChange: (e) => setUnidad(e.target.value), placeholder: "p\xE1ginas" })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpLabel, null, "Meta"), /* @__PURE__ */ React.createElement(LpInput, { type: "number", value: meta, onChange: (e) => setMeta(e.target.value), placeholder: "100" }))), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Prioridad"), /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5" }, ["alta", "media", "baja"].map((k) => /* @__PURE__ */ React.createElement("button", { key: k, type: "button", onClick: () => setImportancia(k), style: pill(importancia === k, null) }, k === "alta" ? "Alta" : k === "media" ? "Media" : "Baja")))), !inicial && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12 } }, /* @__PURE__ */ React.createElement(LpLabel, null, "Hitos, cada uno con su fecha"), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5" }, hitosNuevos.map((h, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement(
+    LpInput,
+    {
+      value: h.titulo,
+      placeholder: i === 0 ? "Leer el material del m\xF3dulo 1" : "Otro hito",
+      onChange: (e) => setHitosNuevos(hitosNuevos.map((x, j) => j === i ? { ...x, titulo: e.target.value } : x)),
+      onKeyDown: (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (i === hitosNuevos.length - 1 && h.titulo.trim()) setHitosNuevos([...hitosNuevos, { titulo: "", fecha: "" }]);
+        }
+      },
+      style: { flex: 1, minWidth: 0 }
     }
-  )), inicial && hitosSlot && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12, borderTop: "0.5px solid var(--border)", paddingTop: 12 } }, hitosSlot), /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement(
+    LpInput,
+    {
+      type: "date",
+      value: h.fecha,
+      "aria-label": "Fecha del hito",
+      onChange: (e) => setHitosNuevos(hitosNuevos.map((x, j) => j === i ? { ...x, fecha: e.target.value } : x)),
+      style: { width: 150, flexShrink: 0 }
+    }
+  ), hitosNuevos.length > 1 && /* @__PURE__ */ React.createElement(LpIconBtn, { titulo: "Quitar este hito", onClick: () => setHitosNuevos(hitosNuevos.filter((_, j) => j !== i)) }, /* @__PURE__ */ React.createElement(X, { size: 12 })))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(LpBotonTexto, { onClick: () => setHitosNuevos([...hitosNuevos, { titulo: "", fecha: "" }]) }, "+ otro hito")))), inicial && hitosSlot && /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 12, borderTop: "0.5px solid var(--border)", paddingTop: 12 } }, hitosSlot), /* @__PURE__ */ React.createElement(
     "button",
     {
       type: "button",
@@ -8936,7 +9281,22 @@ function fmtFechaLP(iso) {
   if (!iso) return "";
   const p = String(iso).slice(0, 10).split("-");
   if (p.length !== 3) return String(iso);
-  return Number(p[2]) + " " + (LP_MESES[Number(p[1]) - 1] || "") + " " + p[0];
+  return String(Number(p[2])).padStart(2, "0") + " " + (LP_MESES[Number(p[1]) - 1] || "") + " " + p[0];
+}
+function fechaUltimoHitoLP(o) {
+  const fs = (o && o.hitos || []).map((h) => h && h.fecha_objetivo).filter(Boolean).map((f) => String(f).slice(0, 10)).sort();
+  return fs.length ? fs[fs.length - 1] : null;
+}
+function normalizarFechasLP(m) {
+  if (!m || !Array.isArray(m.objetivos)) return m;
+  let cambio = false;
+  const objetivos = m.objetivos.map((o) => {
+    const f = fechaUltimoHitoLP(o);
+    if (!f || f === o.fecha_objetivo) return o;
+    cambio = true;
+    return { ...o, fecha_objetivo: f };
+  });
+  return cambio ? { ...m, objetivos } : m;
 }
 function diasHastaLP(iso) {
   if (!iso) return null;
@@ -8998,6 +9358,7 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
   const [sel, setSel] = useState(null);
   const [nuevo, setNuevo] = useState({});
   const [nuevoHito, setNuevoHito] = useState("");
+  const [nuevaFechaHito, setNuevaFechaHito] = useState("");
   const [nuevaSec, setNuevaSec] = useState("");
   const [aviso, setAviso] = useState("");
   const avisoRef = useRef(null);
@@ -9097,9 +9458,10 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
       ...x,
       completado: false,
       fecha_completado: null,
-      hitos: [...x.hitos || [], { id: uidLP("h"), titulo: t, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }]
+      hitos: [...x.hitos || [], { id: uidLP("h"), titulo: t, fecha_objetivo: nuevaFechaHito || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }]
     }) }));
     setNuevoHito("");
+    setNuevaFechaHito("");
   }
   function bajar(o) {
     if (!agregarObjetivoSemanal) return;
@@ -9290,7 +9652,7 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
         strokeDasharray: `${RB * p / 100} ${RB}`,
         transform: "rotate(-90 42 42)"
       }
-    )), /* @__PURE__ */ React.createElement("div", { className: "tabular-nums" }, /* @__PURE__ */ React.createElement("div", { className: "font-serif text-4xl font-extrabold leading-none" }, p, "%"), /* @__PURE__ */ React.createElement("div", { className: "text-sm text-neutral-500 dark:text-neutral-400 mt-1" }, hs.length ? `${hitosOk(o)} de ${hs.length} hitos` : "sin hitos")), /* @__PURE__ */ React.createElement("label", { className: "ml-auto flex flex-col items-end gap-1" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold uppercase tracking-widest text-neutral-500 dark:text-neutral-400" }, "Fecha"), /* @__PURE__ */ React.createElement(
+    )), /* @__PURE__ */ React.createElement("div", { className: "tabular-nums" }, /* @__PURE__ */ React.createElement("div", { className: "font-serif text-4xl font-extrabold leading-none" }, p, "%"), /* @__PURE__ */ React.createElement("div", { className: "text-sm text-neutral-500 dark:text-neutral-400 mt-1" }, hs.length ? `${hitosOk(o)} de ${hs.length} hitos` : "sin hitos")), /* @__PURE__ */ React.createElement("label", { className: "ml-auto flex flex-col items-end gap-1" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold uppercase tracking-widest text-neutral-500 dark:text-neutral-400" }, "Fecha"), fechaUltimoHitoLP(o) ? /* @__PURE__ */ React.createElement("span", { className: "text-sm font-bold tabular-nums bg-neutral-100 dark:bg-neutral-800 rounded-lg px-2 py-1.5", title: "La pone el \xFAltimo hito" }, fmtFechaLP(o.fecha_objetivo), /* @__PURE__ */ React.createElement("span", { className: "block text-[11px] font-normal text-neutral-500" }, "seg\xFAn el \xFAltimo hito")) : /* @__PURE__ */ React.createElement(
       "input",
       {
         type: "date",
@@ -9322,7 +9684,7 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
         },
         /* @__PURE__ */ React.createElement("span", { className: `w-[22px] h-[22px] rounded-md shrink-0 flex items-center justify-center border-2 ${ok ? "bg-jade-600 border-jade-600 text-white" : "border-neutral-300 dark:border-neutral-600 text-transparent"}` }, /* @__PURE__ */ React.createElement(Check, { size: 12, strokeWidth: 3.5 })),
         /* @__PURE__ */ React.createElement("span", { className: `text-sm ${ok ? "line-through text-neutral-400" : ""}` }, h.titulo, h.meta && Number(h.meta) > 0 ? /* @__PURE__ */ React.createElement("span", { className: "text-xs text-neutral-500 ml-1.5 tabular-nums" }, h.valor || 0, "/", h.meta, " ", h.unidad) : null)
-      ), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => eliminarHito(o.id, h.id), "aria-label": "Eliminar hito", className: "w-9 h-9 rounded-lg text-neutral-400 hover:text-laca-600 flex items-center justify-center" }, /* @__PURE__ */ React.createElement(X, { size: 14 })));
+      ), h.fecha_objetivo ? /* @__PURE__ */ React.createElement("span", { className: `shrink-0 text-xs font-bold tabular-nums px-2 py-0.5 rounded-md ${!ok && diasHastaLP(h.fecha_objetivo) < 0 ? "bg-laca-600 text-white" : "bg-neutral-100 dark:bg-neutral-800"}` }, fmtFechaLP(h.fecha_objetivo)) : /* @__PURE__ */ React.createElement("span", { className: "shrink-0 text-xs text-neutral-400" }, "sin fecha"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => eliminarHito(o.id, h.id), "aria-label": "Eliminar hito", className: "w-9 h-9 rounded-lg text-neutral-400 hover:text-laca-600 flex items-center justify-center" }, /* @__PURE__ */ React.createElement(X, { size: 14 })));
     }), hs.length === 0 && /* @__PURE__ */ React.createElement("div", { className: "text-sm text-neutral-500 py-1.5" }, "Sin hitos: el avance se marca con el c\xEDrculo. Sum\xE1 hitos para medirlo por partes."), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
       e.preventDefault();
       sumarHito(o);
@@ -9335,6 +9697,15 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
         placeholder: "+ Nuevo hito",
         "aria-label": "Nuevo hito",
         className: "flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border-[1.5px] border-dashed border-neutral-300 dark:border-neutral-700 bg-transparent text-sm outline-none focus:border-amber-500"
+      }
+    ), /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "date",
+        value: nuevaFechaHito,
+        onChange: (e) => setNuevaFechaHito(e.target.value),
+        "aria-label": "Fecha del nuevo hito",
+        className: "shrink-0 w-[138px] min-h-[42px] px-2 rounded-xl border-[1.5px] border-neutral-300 dark:border-neutral-700 bg-transparent text-sm tabular-nums outline-none focus:border-amber-500"
       }
     ), /* @__PURE__ */ React.createElement(
       "button",
@@ -9365,19 +9736,377 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
     }, className: "min-h-[46px] px-4 rounded-xl border-[1.5px] border-neutral-200 dark:border-neutral-700 text-laca-600 dark:text-laca-400 text-sm font-bold" }, "Eliminar")));
   })(), aviso && /* @__PURE__ */ React.createElement("div", { role: "status", className: "fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-6 z-[90] px-4 py-3 rounded-xl bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950 text-sm font-bold shadow-xl jarvis-materializar" }, aviso));
 }
+function ColumnasLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo, eliminarObjetivo, toggleHito, eliminarHito, actualizarHito, agregarObjetivoSemanal, setEditando }) {
+  const areas = ordLP(modelo.areas || []);
+  const leer = () => {
+    try {
+      return JSON.parse(localStorage.getItem("martin:lp_cols") || "{}") || {};
+    } catch (_) {
+      return {};
+    }
+  };
+  const [selA, setSelA] = useState(() => leer().a || null);
+  const [selS, setSelS] = useState(() => leer().s || null);
+  const [selU, setSelU] = useState(() => leer().u || null);
+  const [abierto, setAbierto] = useState(() => leer().o || null);
+  const [nuevoObj, setNuevoObj] = useState("");
+  const [nuevoHito, setNuevoHito] = useState("");
+  const [nuevaFecha, setNuevaFecha] = useState("");
+  const [editFecha, setEditFecha] = useState(null);
+  const [aviso, setAviso] = useState("");
+  const avisoRef = useRef(null);
+  useEffect(() => () => clearTimeout(avisoRef.current), []);
+  const avisar = (t) => {
+    setAviso(t);
+    clearTimeout(avisoRef.current);
+    avisoRef.current = setTimeout(() => setAviso(""), 2400);
+  };
+  const secsDe = (aId) => ordLP((modelo.secciones || []).filter((s) => s.areaId === aId));
+  const subsDe = (sId) => ordLP((modelo.subsecciones || []).filter((x) => x.seccionId === sId));
+  const prom = (os) => os.length ? Math.round(os.reduce((x, o) => x + pctObjetivoLP(o), 0) / os.length) : 0;
+  const A = areas.find((a) => a.id === selA) || areas[0];
+  const secciones = A ? secsDe(A.id).map((s) => ({ id: s.id, nombre: s.nombre, real: true })) : [];
+  const directosArea = A ? ordLP(objetivos.filter((o) => o.padreTipo === "area" && o.padreId === A.id)) : [];
+  if (A && (directosArea.length || !secciones.length)) secciones.push({ id: "__area", nombre: "Sin secci\xF3n", real: false });
+  const S = secciones.find((s) => s.id === selS) || secciones[0] || null;
+  const subs = S && S.real ? subsDe(S.id).map((u) => ({ id: u.id, nombre: u.nombre, real: true })) : [];
+  const directosSec = S && S.real ? ordLP(objetivos.filter((o) => o.padreTipo === "seccion" && o.padreId === S.id)) : [];
+  if (S && S.real && (directosSec.length || !subs.length)) subs.unshift({ id: "__sec", nombre: subs.length ? "Directo en " + S.nombre : "Sin subsecci\xF3n", real: false });
+  const U = subs.find((u) => u.id === selU) || subs[0] || null;
+  const objsDeSec = (s) => {
+    if (!s) return [];
+    if (s.id === "__area") return directosArea;
+    const ids = subsDe(s.id).map((x) => x.id);
+    return objetivos.filter((o) => o.padreTipo === "seccion" && o.padreId === s.id || o.padreTipo === "subseccion" && ids.includes(o.padreId));
+  };
+  const objsDeSub = (u) => {
+    if (!S) return [];
+    if (S.id === "__area") return directosArea;
+    if (!u || u.id === "__sec") return directosSec;
+    return ordLP(objetivos.filter((o) => o.padreTipo === "subseccion" && o.padreId === u.id));
+  };
+  const lista = objsDeSub(U);
+  useEffect(() => {
+    try {
+      localStorage.setItem("martin:lp_cols", JSON.stringify({ a: A && A.id, s: S && S.id, u: U && U.id, o: abierto }));
+    } catch (_) {
+    }
+  }, [A && A.id, S && S.id, U && U.id, abierto]);
+  if (!A) {
+    return /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl bg-white dark:bg-neutral-900 p-8 text-center text-neutral-500" }, "No hay \xE1reas todav\xEDa. Cre\xE1 la primera en Organizaci\xF3n, arriba.");
+  }
+  const proximos = [];
+  objetivos.forEach((o) => {
+    if (o.completado) return;
+    (o.hitos || []).forEach((h) => {
+      const d = diasHastaLP(h.fecha_objetivo);
+      if (d != null && d >= 0 && !hitoCompleto(h)) proximos.push({ o, h, d });
+    });
+  });
+  proximos.sort((x, y) => x.d - y.d);
+  function irA(o) {
+    let a = null, s = null, u = null;
+    if (o.padreTipo === "area") {
+      a = o.padreId;
+      s = "__area";
+    } else if (o.padreTipo === "seccion") {
+      const sx = (modelo.secciones || []).find((x) => x.id === o.padreId);
+      a = sx && sx.areaId;
+      s = o.padreId;
+      u = "__sec";
+    } else {
+      const ux = (modelo.subsecciones || []).find((x) => x.id === o.padreId);
+      const sx = ux && (modelo.secciones || []).find((x) => x.id === ux.seccionId);
+      a = sx && sx.areaId;
+      s = sx && sx.id;
+      u = o.padreId;
+    }
+    setSelA(a);
+    setSelS(s);
+    setSelU(u);
+    setAbierto(o.id);
+  }
+  const faltanTxt = (d) => d == null ? "" : d < 0 ? "venci\xF3 hace " + -d + (d === -1 ? " d\xEDa" : " d\xEDas") : d === 0 ? "hoy" : "faltan " + d + (d === 1 ? " d\xEDa" : " d\xEDas");
+  function crearObjetivo() {
+    const t = nuevoObj.trim();
+    if (!t || !S) return;
+    let padreTipo, padreId;
+    if (S.id === "__area") {
+      padreTipo = "area";
+      padreId = A.id;
+    } else if (!U || U.id === "__sec") {
+      padreTipo = "seccion";
+      padreId = S.id;
+    } else {
+      padreTipo = "subseccion";
+      padreId = U.id;
+    }
+    const id = uidLP("o");
+    guardarObjetivo({
+      id,
+      padreTipo,
+      padreId,
+      titulo: t,
+      descripcion: "",
+      fecha_objetivo: null,
+      unidad: "",
+      meta: null,
+      importancia: "media",
+      completado: false,
+      fecha_completado: null,
+      valor: 0,
+      hitos: [],
+      orden: 9999
+    });
+    setNuevoObj("");
+    setAbierto(id);
+    avisar("Objetivo creado");
+  }
+  function sumarHito(o) {
+    const t = nuevoHito.trim();
+    if (!t) return;
+    aplicar((m) => ({ ...m, objetivos: m.objetivos.map((x) => x.id !== o.id ? x : {
+      ...x,
+      completado: false,
+      fecha_completado: null,
+      hitos: [...x.hitos || [], { id: uidLP("h"), titulo: t, fecha_objetivo: nuevaFecha || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }]
+    }) }));
+    setNuevoHito("");
+    setNuevaFecha("");
+  }
+  function marcarCumplido(o) {
+    const hs = o.hitos || [];
+    if (!hs.length) {
+      setObjetivo(o.id, { completado: !o.completado, fecha_completado: !o.completado ? hoyISO() : null });
+      return;
+    }
+    const todos = hs.every((h) => hitoCompleto(h));
+    aplicar((m) => ({ ...m, objetivos: m.objetivos.map((x) => x.id !== o.id ? x : {
+      ...x,
+      completado: !todos,
+      fecha_completado: !todos ? hoyISO() : null,
+      hitos: (x.hitos || []).map((h) => ({ ...h, completado: !todos, valor: h.meta && Number(h.meta) > 0 ? !todos ? Number(h.meta) : 0 : h.valor, fecha_completado: !todos ? hoyISO() : null }))
+    }) }));
+  }
+  function bajar(o, h) {
+    if (!agregarObjetivoSemanal) return;
+    const r = rutaLP(modelo, o);
+    agregarObjetivoSemanal({
+      categoria: r.area,
+      seccion: r.seccion || o.titulo,
+      subseccion: r.seccion ? o.titulo : "",
+      tarea: h ? h.titulo : o.titulo,
+      dia: null,
+      hora: null,
+      prioridad: "semanal",
+      completado: false,
+      lp_id: o.id,
+      ...h ? { lp_hito_id: h.id } : {}
+    });
+    avisar("\u201C" + (h ? h.titulo : o.titulo) + "\u201D baj\xF3 a Obj. semanales");
+  }
+  const colBtn = (on) => `w-full flex items-center justify-between gap-2 min-h-[44px] px-3 py-2 rounded-xl text-left text-sm transition-colors ${on ? "bg-neutral-900 text-amber-500 dark:bg-neutral-800 dark:text-amber-400 font-bold" : "text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/60"}`;
+  const etiqueta = "text-xs font-bold text-neutral-500 dark:text-neutral-400 px-2 pb-1";
+  const ruta = [A.nombre, S && S.real ? S.nombre : null, U && U.real ? U.nombre : null].filter(Boolean).join(" \u203A ");
+  return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, proximos.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "flex gap-2 flex-wrap items-stretch" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold text-neutral-500 dark:text-neutral-400 self-center mr-1" }, "Lo que viene"), proximos.slice(0, 3).map(({ o, h, d }) => /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      key: o.id + h.id,
+      type: "button",
+      onClick: () => irA(o),
+      className: "flex flex-col items-start gap-0.5 min-h-[44px] max-w-[280px] px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 hover:ring-2 hover:ring-amber-500/60 text-left transition-shadow"
+    },
+    /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold tabular-nums text-amber-600 dark:text-amber-400" }, fmtFechaLP(h.fecha_objetivo), " \xB7 ", faltanTxt(d)),
+    /* @__PURE__ */ React.createElement("span", { className: "text-[13px] leading-snug line-clamp-2" }, h.titulo)
+  ))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden" }, /* @__PURE__ */ React.createElement("nav", { "aria-label": "\xC1reas", className: "flex-[1_1_220px] max-w-full md:max-w-[240px] p-3 flex flex-col gap-1.5 border-b md:border-b-0 md:border-r border-neutral-100 dark:border-neutral-800" }, /* @__PURE__ */ React.createElement("div", { className: etiqueta }, "\xC1rea"), areas.map((a) => {
+    const os = lpDescendientes(modelo, "area", a.id).objetivos;
+    const p = prom(os);
+    const on = a.id === A.id;
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        key: a.id,
+        type: "button",
+        "aria-pressed": on,
+        onClick: () => {
+          setSelA(a.id);
+          setSelS(null);
+          setSelU(null);
+          setAbierto(null);
+        },
+        className: `w-full flex flex-col gap-2 px-3.5 py-3 rounded-2xl text-left transition-colors ${on ? "" : "hover:bg-neutral-100 dark:hover:bg-neutral-800/60"}`,
+        style: on ? { background: areaBg(a.colorToken), color: areaFg(a.colorToken) } : void 0
+      },
+      /* @__PURE__ */ React.createElement("span", { className: "w-full flex items-baseline justify-between gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "text-[15px] font-bold truncate" }, a.nombre), /* @__PURE__ */ React.createElement("span", { className: `text-xs font-bold tabular-nums ${on ? "" : "text-neutral-500 dark:text-neutral-400"}` }, p, "%")),
+      /* @__PURE__ */ React.createElement("span", { className: "block w-full h-1.5 rounded-full overflow-hidden", style: { background: on ? "rgba(0,0,0,0.14)" : "var(--col-2)" } }, /* @__PURE__ */ React.createElement("span", { className: "block h-full rounded-full origin-left transition-transform duration-500", style: { width: "100%", transform: `scaleX(${p / 100})`, background: on ? areaFg(a.colorToken) : areaBg(a.colorToken) } })),
+      /* @__PURE__ */ React.createElement("span", { className: `text-xs ${on ? "opacity-80" : "text-neutral-500 dark:text-neutral-400"}` }, os.length, " ", os.length === 1 ? "objetivo" : "objetivos")
+    );
+  })), /* @__PURE__ */ React.createElement("nav", { "aria-label": "Secciones", className: "flex-[1_1_190px] max-w-full md:max-w-[210px] p-3 flex flex-col gap-1 border-b md:border-b-0 md:border-r border-neutral-100 dark:border-neutral-800" }, /* @__PURE__ */ React.createElement("div", { className: etiqueta }, "Secci\xF3n"), secciones.map((s) => {
+    const n = objsDeSec(s).length;
+    const on = S && s.id === S.id;
+    return /* @__PURE__ */ React.createElement("button", { key: s.id, type: "button", "aria-pressed": on, onClick: () => {
+      setSelS(s.id);
+      setSelU(null);
+      setAbierto(null);
+    }, className: colBtn(on) }, /* @__PURE__ */ React.createElement("span", { className: `truncate ${s.real ? "" : "italic"}` }, s.nombre), n > 0 && /* @__PURE__ */ React.createElement("span", { className: "text-xs tabular-nums opacity-70" }, n));
+  })), /* @__PURE__ */ React.createElement("nav", { "aria-label": "Subsecciones", className: "flex-[1_1_210px] max-w-full md:max-w-[230px] p-3 flex flex-col gap-1 border-b md:border-b-0 md:border-r border-neutral-100 dark:border-neutral-800" }, /* @__PURE__ */ React.createElement("div", { className: etiqueta }, "Subsecci\xF3n"), subs.length === 0 && /* @__PURE__ */ React.createElement("div", { className: "px-2 py-2 text-xs text-neutral-500" }, "\u2014"), subs.map((u) => {
+    const n = objsDeSub(u).length;
+    const on = U && u.id === U.id;
+    return /* @__PURE__ */ React.createElement("button", { key: u.id, type: "button", "aria-pressed": on, onClick: () => {
+      setSelU(u.id);
+      setAbierto(null);
+    }, className: colBtn(on) }, /* @__PURE__ */ React.createElement("span", { className: `truncate ${u.real ? "" : "italic"}` }, u.nombre), n > 0 && /* @__PURE__ */ React.createElement("span", { className: "text-xs tabular-nums opacity-70" }, n));
+  })), /* @__PURE__ */ React.createElement("section", { "aria-label": "Objetivos", className: "flex-[999_1_440px] min-w-0 p-3 sm:p-4 flex flex-col gap-2.5" }, /* @__PURE__ */ React.createElement("div", { className: etiqueta + " truncate" }, "Objetivos \xB7 ", ruta), lista.length === 0 && /* @__PURE__ */ React.createElement("div", { className: "px-4 py-3.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 dark:border-neutral-700 text-sm text-neutral-500 dark:text-neutral-400" }, "Todav\xEDa no hay objetivos ac\xE1. Escrib\xED el primero abajo."), lista.map((o) => {
+    const on = abierto === o.id;
+    const hs = (o.hitos || []).slice().sort((x, y) => String(x.fecha_objetivo || "9999").localeCompare(String(y.fecha_objetivo || "9999")));
+    const ok = hs.filter((h) => hitoCompleto(h)).length;
+    const p = pctObjetivoLP(o);
+    const hecho = o.completado || hs.length > 0 && ok === hs.length;
+    const auto = !!fechaUltimoHitoLP(o);
+    const fObj = fechaUltimoHitoLP(o) || o.fecha_objetivo;
+    const d = diasHastaLP(fObj);
+    const venc = d != null && d < 0 && !hecho;
+    const conFecha = hs.filter((h) => h.fecha_objetivo);
+    const fin = fObj ? diasHastaLP(fObj) : null;
+    const span = Math.max(1, fin || 1);
+    return /* @__PURE__ */ React.createElement("article", { key: o.id, className: `rounded-2xl border-[1.5px] transition-colors ${on ? "border-amber-500" : "border-neutral-100 dark:border-neutral-800"} bg-neutral-50 dark:bg-neutral-950/40` }, /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => {
+          setAbierto(on ? null : o.id);
+          setEditFecha(null);
+          setNuevoHito("");
+          setNuevaFecha("");
+        },
+        "aria-expanded": on,
+        className: "w-full flex items-start gap-3 p-3.5 sm:p-4 text-left"
+      },
+      /* @__PURE__ */ React.createElement("span", { className: "flex-1 min-w-0 flex flex-col gap-2" }, /* @__PURE__ */ React.createElement("span", { className: `text-[15px] sm:text-base font-semibold leading-snug ${hecho ? "line-through text-neutral-400" : ""}` }, o.titulo), /* @__PURE__ */ React.createElement("span", { className: "block h-1 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden max-w-sm" }, /* @__PURE__ */ React.createElement("span", { className: `block h-full rounded-full origin-left transition-transform duration-500 ${p >= 100 ? "bg-jade-600" : "bg-amber-500"}`, style: { width: "100%", transform: `scaleX(${p / 100})` } }))),
+      /* @__PURE__ */ React.createElement("span", { className: "flex flex-col items-end gap-1 shrink-0" }, /* @__PURE__ */ React.createElement("span", { className: "flex gap-1.5" }, hs.length > 0 && /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold tabular-nums px-2 py-1 rounded-lg bg-neutral-200/70 dark:bg-neutral-800" }, ok, "/", hs.length), /* @__PURE__ */ React.createElement("span", { className: `text-xs font-bold tabular-nums px-2 py-1 rounded-lg ${!fObj ? "bg-neutral-200/70 dark:bg-neutral-800 text-neutral-500" : venc ? "bg-laca-600 text-white" : "bg-amber-500 text-neutral-950"}` }, fObj ? (venc ? "venci\xF3 " : "") + fmtFechaLP(fObj) : "sin fecha")), fObj && /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-neutral-500 dark:text-neutral-400" }, auto ? "seg\xFAn el \xFAltimo hito" : "fecha del objetivo"))
+    ), on && /* @__PURE__ */ React.createElement("div", { className: "px-3.5 sm:px-4 pb-4 flex flex-col gap-3.5 jarvis-materializar" }, o.descripcion && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-neutral-600 dark:text-neutral-400 m-0" }, o.descripcion), conFecha.length > 0 && fin != null && /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("div", { className: "flex justify-between text-[11px] tabular-nums text-neutral-500 dark:text-neutral-400" }, /* @__PURE__ */ React.createElement("span", null, "hoy \xB7 ", fmtFechaLP(hoyISO())), /* @__PURE__ */ React.createElement("span", null, fmtFechaLP(fObj))), /* @__PURE__ */ React.createElement("div", { className: "relative h-5" }, /* @__PURE__ */ React.createElement("div", { className: "absolute inset-x-0 top-[9px] h-0.5 rounded bg-neutral-200 dark:bg-neutral-800" }), conFecha.map((h) => {
+      const x = Math.max(0, Math.min(100, (diasHastaLP(h.fecha_objetivo) || 0) / span * 100));
+      const listo = hitoCompleto(h);
+      return /* @__PURE__ */ React.createElement(
+        "span",
+        {
+          key: h.id,
+          title: h.titulo + " \xB7 " + fmtFechaLP(h.fecha_objetivo),
+          className: `absolute top-[3px] w-3.5 h-3.5 -ml-[7px] rounded-full border-2 ${listo ? "bg-jade-600 border-white dark:border-neutral-900" : "bg-white dark:bg-neutral-900 border-amber-500"}`,
+          style: { left: x + "%" }
+        }
+      );
+    }))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5" }, hs.length === 0 && /* @__PURE__ */ React.createElement("div", { className: "text-sm text-neutral-500 py-1" }, "Sin hitos todav\xEDa. Sum\xE1 el primero con su fecha."), hs.map((h) => {
+      const listo = hitoCompleto(h);
+      const dh = diasHastaLP(h.fecha_objetivo);
+      const vh = dh != null && dh < 0 && !listo;
+      return /* @__PURE__ */ React.createElement("div", { key: h.id, className: "group flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-white dark:bg-neutral-900" }, /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => toggleHito(o.id, h.id),
+          "aria-pressed": listo,
+          "aria-label": listo ? "Desmarcar hito" : "Marcar hito cumplido",
+          className: `w-[24px] h-[24px] rounded-md shrink-0 flex items-center justify-center border-2 transition-colors ${listo ? "bg-jade-600 border-jade-600 text-white" : "border-neutral-300 dark:border-neutral-600 text-transparent"}`
+        },
+        /* @__PURE__ */ React.createElement(Check, { size: 13, strokeWidth: 3.5 })
+      ), /* @__PURE__ */ React.createElement("span", { className: `flex-1 min-w-0 text-sm leading-snug ${listo ? "line-through text-neutral-400" : ""}` }, h.titulo, h.meta && Number(h.meta) > 0 ? /* @__PURE__ */ React.createElement("span", { className: "text-xs text-neutral-500 ml-1.5 tabular-nums" }, h.valor || 0, "/", h.meta, " ", h.unidad) : null), editFecha === h.id ? /* @__PURE__ */ React.createElement(
+        "input",
+        {
+          type: "date",
+          autoFocus: true,
+          defaultValue: h.fecha_objetivo || "",
+          "aria-label": "Fecha del hito",
+          onChange: (e) => {
+            actualizarHito(o.id, h.id, { fecha_objetivo: e.target.value || null });
+          },
+          onBlur: () => setEditFecha(null),
+          onKeyDown: (e) => {
+            if (e.key === "Enter" || e.key === "Escape") setEditFecha(null);
+          },
+          className: "text-sm tabular-nums bg-neutral-100 dark:bg-neutral-800 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-amber-500"
+        }
+      ) : /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => setEditFecha(h.id),
+          title: "Cambiar la fecha del hito",
+          className: "shrink-0 flex flex-col items-end gap-0.5 min-h-[40px] justify-center px-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
+        },
+        h.fecha_objetivo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: `text-xs font-bold tabular-nums px-2 py-0.5 rounded-md ${vh ? "bg-laca-600 text-white" : "bg-neutral-100 dark:bg-neutral-800"}` }, fmtFechaLP(h.fecha_objetivo)), !listo && /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-neutral-500 dark:text-neutral-400" }, faltanTxt(dh))) : /* @__PURE__ */ React.createElement("span", { className: "text-xs px-2 py-0.5 rounded-md border border-dashed border-neutral-300 dark:border-neutral-600 text-neutral-500" }, "+ fecha")
+      ), !listo && agregarObjetivoSemanal && /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => bajar(o, h),
+          "aria-label": "Bajar el hito a la semana",
+          title: "Bajar a la semana",
+          className: "w-9 h-9 rounded-lg text-neutral-400 hover:text-jade-600 flex items-center justify-center shrink-0"
+        },
+        /* @__PURE__ */ React.createElement(ArrowDownToLine, { size: 14 })
+      ), /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => eliminarHito(o.id, h.id),
+          "aria-label": "Eliminar hito",
+          className: "w-9 h-9 rounded-lg text-neutral-400 hover:text-laca-600 flex items-center justify-center shrink-0"
+        },
+        /* @__PURE__ */ React.createElement(X, { size: 14 })
+      ));
+    })), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
+      e.preventDefault();
+      sumarHito(o);
+    }, className: "flex flex-wrap items-end gap-2" }, /* @__PURE__ */ React.createElement("label", { className: "flex-[1_1_220px] flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400" }, "Nuevo hito", /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        value: nuevoHito,
+        onChange: (e) => setNuevoHito(e.target.value),
+        enterKeyHint: "done",
+        placeholder: "Qu\xE9 tiene que pasar",
+        className: "min-h-[44px] px-3 rounded-xl border-[1.5px] border-neutral-200 dark:border-neutral-700 bg-transparent text-sm text-neutral-900 dark:text-neutral-50 outline-none focus:border-amber-500"
+      }
+    )), /* @__PURE__ */ React.createElement("label", { className: "flex-[0_0_170px] flex flex-col gap-1 text-xs text-neutral-500 dark:text-neutral-400" }, "Fecha (d\xEDa/mes/a\xF1o)", /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        type: "date",
+        value: nuevaFecha,
+        onChange: (e) => setNuevaFecha(e.target.value),
+        className: "min-h-[44px] px-2.5 rounded-xl border-[1.5px] border-neutral-200 dark:border-neutral-700 bg-transparent text-sm tabular-nums text-neutral-900 dark:text-neutral-50 outline-none focus:border-amber-500"
+      }
+    )), /* @__PURE__ */ React.createElement("button", { type: "submit", disabled: !nuevoHito.trim(), className: "min-h-[44px] px-4 rounded-xl bg-amber-500 text-neutral-950 text-sm font-bold disabled:opacity-40" }, "Agregar hito")), /* @__PURE__ */ React.createElement("div", { className: "flex gap-2 flex-wrap pt-1 border-t border-neutral-200/70 dark:border-neutral-800" }, agregarObjetivoSemanal && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => bajar(o), className: "min-h-[40px] px-3.5 rounded-xl text-sm font-bold text-jade-700 dark:text-jade-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-1.5" }, /* @__PURE__ */ React.createElement(ArrowDownToLine, { size: 14 }), " Bajar a la semana"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setEditando(o.id), className: "min-h-[40px] px-3.5 rounded-xl text-sm font-bold hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center gap-1.5" }, /* @__PURE__ */ React.createElement(Pencil, { size: 13 }), " Editar todo"), /* @__PURE__ */ React.createElement("span", { className: "flex-1" }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => marcarCumplido(o), className: "min-h-[40px] px-3.5 rounded-xl text-sm font-bold text-jade-700 dark:text-jade-400 hover:bg-neutral-100 dark:hover:bg-neutral-800" }, hecho ? "Reabrir" : "Marcar cumplido"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => {
+      eliminarObjetivo(o.id);
+      setAbierto(null);
+    }, className: "min-h-[40px] px-3.5 rounded-xl text-sm font-bold text-laca-600 dark:text-laca-400 hover:bg-neutral-100 dark:hover:bg-neutral-800" }, "Eliminar"))));
+  }), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
+    e.preventDefault();
+    crearObjetivo();
+  }, className: "flex gap-2 items-center" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      value: nuevoObj,
+      onChange: (e) => setNuevoObj(e.target.value),
+      enterKeyHint: "done",
+      placeholder: "Nuevo objetivo en " + ruta + "\u2026",
+      "aria-label": "Nuevo objetivo en " + ruta,
+      className: "flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 dark:border-neutral-700 bg-transparent text-sm outline-none focus:border-amber-500"
+    }
+  ), /* @__PURE__ */ React.createElement("button", { type: "submit", disabled: !nuevoObj.trim(), className: "min-h-[44px] px-4 rounded-xl bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950 text-sm font-bold disabled:opacity-40" }, "+ objetivo")))), aviso && /* @__PURE__ */ React.createElement("div", { role: "status", className: "fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-6 z-[90] px-4 py-3 rounded-xl bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950 text-sm font-bold shadow-xl jarvis-materializar" }, aviso));
+}
 function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracionInfo }) {
   const [showForm, setShowForm] = useState(false);
   const [vistaLP, setVistaLP] = useState(() => {
     try {
-      return localStorage.getItem("martin:lp_vista") || "explorador";
+      return localStorage.getItem("martin:lp_vista2") || "columnas";
     } catch (_) {
-      return "explorador";
+      return "columnas";
     }
   });
   const cambiarVistaLP = (v) => {
     setVistaLP(v);
     try {
-      localStorage.setItem("martin:lp_vista", v);
+      localStorage.setItem("martin:lp_vista2", v);
     } catch (_) {
     }
   };
@@ -9386,6 +10115,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
   const [detalle, setDetalle] = useState(null);
   const [editHito, setEditHito] = useState(null);
   const [nuevoHito, setNuevoHito] = useState({});
+  const [nuevaFechaHito, setNuevaFechaHito] = useState({});
   const [undo, setUndo] = useState(null);
   const [moverObj, setMoverObj] = useState(null);
   const [moverSec, setMoverSec] = useState(null);
@@ -9477,9 +10207,10 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
     if (!texto) return;
     aplicar((m) => ({
       ...m,
-      objetivos: m.objetivos.map((o) => o.id === objId ? { ...o, completado: false, fecha_completado: null, hitos: [...o.hitos || [], { id: uidLP("h"), titulo: texto, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }] } : o)
+      objetivos: m.objetivos.map((o) => o.id === objId ? { ...o, completado: false, fecha_completado: null, hitos: [...o.hitos || [], { id: uidLP("h"), titulo: texto, fecha_objetivo: nuevaFechaHito[objId] || null, completado: false, fecha_completado: null, meta: null, valor: 0, unidad: "" }] } : o)
     }));
     setNuevoHito({ ...nuevoHito, [objId]: "" });
+    setNuevaFechaHito({ ...nuevaFechaHito, [objId]: "" });
   }
   function exportar() {
     descargarArchivo("window.LP_MODEL_DATA = " + JSON.stringify({ ...modelo, generated_at: hoyISO() }, null, 2) + ";\n", "lp_model_data.js", "text/javascript");
@@ -9529,7 +10260,18 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
           onChange: () => toggleHito(o.id, h.id),
           style: { marginTop: 3, width: 14, height: 14, cursor: "pointer", flexShrink: 0, accentColor: "var(--success)" }
         }
-      ), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0, fontSize: 13, color: hdone ? "var(--text-muted)" : "var(--text-primary)", textDecoration: hdone ? "line-through" : "none" } }, h.titulo, h.meta && Number(h.meta) > 0 && /* @__PURE__ */ React.createElement("span", { style: { fontSize: 11, color: "var(--text-muted)", marginLeft: 6 } }, h.valor || 0, "/", h.meta, " ", h.unidad)), /* @__PURE__ */ React.createElement("span", { className: "lp-row-actions flex items-center gap-0.5 shrink-0" }, /* @__PURE__ */ React.createElement(LpIconBtn, { titulo: "Editar el hito", onClick: () => setEditHito(h.id) }, /* @__PURE__ */ React.createElement(Pencil, { size: 11 })), !hdone && agregarObjetivoSemanal && /* @__PURE__ */ React.createElement(LpIconBtn, { titulo: "Bajar a la semana", onClick: () => agregarObjetivoSemanal({
+      ), /* @__PURE__ */ React.createElement("span", { style: { flex: 1, minWidth: 0, fontSize: 13, color: hdone ? "var(--text-muted)" : "var(--text-primary)", textDecoration: hdone ? "line-through" : "none" } }, h.titulo, h.meta && Number(h.meta) > 0 && /* @__PURE__ */ React.createElement("span", { style: { fontSize: 11, color: "var(--text-muted)", marginLeft: 6 } }, h.valor || 0, "/", h.meta, " ", h.unidad)), h.fecha_objetivo ? /* @__PURE__ */ React.createElement(
+        LpChip,
+        {
+          mono: true,
+          tono: !hdone && diasHastaLP(h.fecha_objetivo) < 0 ? "peligro" : "neutro",
+          titulo: (() => {
+            const d = diasHastaLP(h.fecha_objetivo);
+            return d < 0 ? "Venci\xF3 hace " + -d + " d\xEDas" : d === 0 ? "Vence hoy" : "Faltan " + d + " d\xEDas";
+          })()
+        },
+        fmtFechaLP(h.fecha_objetivo)
+      ) : /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setEditHito(h.id), style: { fontSize: 11, color: "var(--text-muted)", border: "0.5px dashed var(--border-strong)", borderRadius: 6, padding: "1px 7px", background: "transparent", cursor: "pointer", flexShrink: 0 } }, "+ fecha"), /* @__PURE__ */ React.createElement("span", { className: "lp-row-actions flex items-center gap-0.5 shrink-0" }, /* @__PURE__ */ React.createElement(LpIconBtn, { titulo: "Editar el hito", onClick: () => setEditHito(h.id) }, /* @__PURE__ */ React.createElement(Pencil, { size: 11 })), !hdone && agregarObjetivoSemanal && /* @__PURE__ */ React.createElement(LpIconBtn, { titulo: "Bajar a la semana", onClick: () => agregarObjetivoSemanal({
         categoria: r.area,
         seccion: r.seccion || o.titulo,
         subseccion: r.seccion ? o.titulo : "",
@@ -9552,6 +10294,16 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
           if (e.key === "Enter") agregarHito(o.id);
         },
         style: { flex: 1, minWidth: 140 }
+      }
+    ), /* @__PURE__ */ React.createElement(
+      LpInput,
+      {
+        sm: true,
+        type: "date",
+        value: nuevaFechaHito[o.id] || "",
+        "aria-label": "Fecha del nuevo hito",
+        onChange: (e) => setNuevaFechaHito({ ...nuevaFechaHito, [o.id]: e.target.value }),
+        style: { width: 140 }
       }
     ), /* @__PURE__ */ React.createElement(LpBotonTexto, { onClick: () => agregarHito(o.id) }, "+ hito")));
   }
@@ -9626,7 +10378,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
     });
     return out;
   }
-  return /* @__PURE__ */ React.createElement("div", { className: "lp-view space-y-5" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between flex-wrap gap-3" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", { className: "font-serif text-4xl font-extrabold tracking-tight" }, "I have a dream"), /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-muted)", marginTop: 2 } }, "El rumbo de cada \xE1rea de tu vida. Los hitos miden el avance; bajalos a la semana para ejecutarlos.")), /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5 items-center flex-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "flex p-1 rounded-xl bg-white dark:bg-neutral-900", role: "group", "aria-label": "Vista" }, [["explorador", "Explorador"], ["tabla", "Tabla"]].map(([k, l]) => /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", { className: "lp-view space-y-5" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between flex-wrap gap-3" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", { className: "font-serif text-4xl font-extrabold tracking-tight" }, "I have a dream"), /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-muted)", marginTop: 2 } }, "El rumbo de cada \xE1rea de tu vida. Los hitos miden el avance; bajalos a la semana para ejecutarlos.")), /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5 items-center flex-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "flex p-1 rounded-xl bg-white dark:bg-neutral-900", role: "group", "aria-label": "Vista" }, [["columnas", "Columnas"], ["explorador", "Explorador"], ["tabla", "Tabla"]].map(([k, l]) => /* @__PURE__ */ React.createElement(
     "button",
     {
       key: k,
@@ -9697,7 +10449,39 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
         transform: "rotate(-90 42 42)"
       }
     )), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "text-xs font-bold uppercase tracking-widest" }, "Avance general"), /* @__PURE__ */ React.createElement("div", { className: "font-serif text-5xl font-extrabold leading-none tabular-nums mt-1" }, avanceGlobal, "%"))), /* @__PURE__ */ React.createElement("section", { className: "rounded-2xl p-5 bg-amber-500 text-neutral-950 flex flex-col justify-between gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold uppercase tracking-widest" }, "Objetivos"), /* @__PURE__ */ React.createElement("span", { className: "font-serif text-5xl font-extrabold leading-none tabular-nums" }, activos.length), /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold" }, "en curso \xB7 ", cumplidos.length, " cumplido", cumplidos.length === 1 ? "" : "s")), /* @__PURE__ */ React.createElement("section", { className: "rounded-2xl p-5 bg-white dark:bg-neutral-900 flex flex-col justify-between gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold uppercase tracking-widest text-neutral-500 dark:text-neutral-400" }, "Hitos"), /* @__PURE__ */ React.createElement("span", { className: "font-serif text-5xl font-extrabold leading-none tabular-nums" }, hitosOk, /* @__PURE__ */ React.createElement("span", { className: "text-2xl text-neutral-400" }, "/", todosHitos.length)), /* @__PURE__ */ React.createElement("div", { className: "h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "h-full rounded-full bg-amber-500", style: { width: (todosHitos.length ? Math.round(hitosOk / todosHitos.length * 100) : 0) + "%" } }))), /* @__PURE__ */ React.createElement("section", { className: `rounded-2xl p-5 flex flex-col justify-between gap-2 ${vencidos.length ? "bg-laca-600 text-white" : "bg-white dark:bg-neutral-900"}` }, /* @__PURE__ */ React.createElement("span", { className: `text-xs font-bold uppercase tracking-widest ${vencidos.length ? "" : "text-neutral-500 dark:text-neutral-400"}` }, vencidos.length ? "Vencidos" : "Pr\xF3ximo vencimiento"), vencidos.length ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "font-serif text-5xl font-extrabold leading-none tabular-nums" }, vencidos.length), /* @__PURE__ */ React.createElement("span", { className: "text-sm opacity-90 truncate" }, vencidos.map((x) => x.o.titulo).join(" \xB7 "))) : proximo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "font-serif text-xl font-bold leading-tight line-clamp-2" }, proximo.o.titulo), /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold text-neutral-500 dark:text-neutral-400 tabular-nums" }, fmtFechaLP(proximo.o.fecha_objetivo), " \xB7 ", proximo.d === 0 ? "hoy" : "faltan " + proximo.d + " d\xEDas")) : /* @__PURE__ */ React.createElement("span", { className: "text-sm text-neutral-500 dark:text-neutral-400" }, "Ning\xFAn objetivo tiene fecha."))), vistaLP === "tabla" && porArea.length > 0 && /* @__PURE__ */ React.createElement("section", { className: "rounded-2xl p-5 bg-white dark:bg-neutral-900" }, /* @__PURE__ */ React.createElement("h3", { className: "font-serif text-xl font-bold mb-3" }, "Avance por \xE1rea"), /* @__PURE__ */ React.createElement("div", { className: "grid sm:grid-cols-2 gap-x-8 gap-y-3" }, porArea.map(({ ar, n, pct }) => /* @__PURE__ */ React.createElement("div", { key: ar.id, className: "flex items-center gap-3 min-w-0" }, /* @__PURE__ */ React.createElement("span", { className: "w-3 h-3 rounded shrink-0", style: { background: areaBg(ar.colorToken), boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.15)" } }), /* @__PURE__ */ React.createElement("span", { className: "text-sm font-semibold w-36 truncate" }, ar.nombre), /* @__PURE__ */ React.createElement("span", { className: "flex-1 h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden" }, /* @__PURE__ */ React.createElement("span", { className: "block h-full rounded-full bg-amber-500", style: { width: pct + "%" } })), /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold tabular-nums w-16 text-right text-neutral-600 dark:text-neutral-300" }, pct, "% \xB7 ", n))))));
-  })(), vistaLP === "explorador" && editando && (() => {
+  })(), vistaLP === "columnas" && editando && (() => {
+    const o = objetivos.find((x) => x.id === editando);
+    if (!o) return null;
+    return /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl", style: { padding: 12, background: "var(--col-3)" } }, /* @__PURE__ */ React.createElement(
+      PanelObjetivoLP,
+      {
+        modelo,
+        inicial: o,
+        hitosSlot: renderHitosEditor(o),
+        onGuardar: guardarObjetivo,
+        onCancelar: () => setEditando(null),
+        onEliminar: () => eliminarObjetivo(o.id)
+      }
+    ));
+  })(), vistaLP === "columnas" && /* @__PURE__ */ React.createElement(
+    ColumnasLP,
+    {
+      modelo,
+      objetivos,
+      aplicar,
+      guardarObjetivo,
+      setObjetivo,
+      eliminarObjetivo,
+      toggleHito,
+      eliminarHito,
+      actualizarHito,
+      agregarObjetivoSemanal,
+      setEditando: (id) => {
+        setEditando(id);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+  ), vistaLP === "explorador" && editando && (() => {
     const o = objetivos.find((x) => x.id === editando);
     if (!o) return null;
     return /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl", style: { padding: 12, background: "var(--col-3)" } }, /* @__PURE__ */ React.createElement(
@@ -9988,7 +10772,7 @@ function GoogleCalendarCard() {
   const apiApagada = st.error === "API_APAGADA";
   const btnPrincipal = "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 bg-[#C9A227] text-neutral-950 hover:brightness-105";
   const btnSecundario = "flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors disabled:opacity-50 border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900";
-  return /* @__PURE__ */ React.createElement("div", { style: { background: "var(--card)", border: "0.5px solid var(--border)", borderRadius: 20, padding: 20 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2 flex-wrap", style: { marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2", style: { fontSize: 13, fontWeight: 500, color: "var(--text-primary)" } }, /* @__PURE__ */ React.createElement(Calendar, { size: 15 }), " Google Calendar"), st.conectado ? /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-400 border border-green-300 dark:border-green-800" }, "Conectado") : /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500" }, "Sin conectar")), !st.conectado ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 } }, "Jarvis lee los eventos de tus calendarios de Google (los pr\xF3ximos 14 d\xEDas). Por ahora s\xF3lo lee: no crea ni cambia nada en tu Calendar."), /* @__PURE__ */ React.createElement("button", { onClick: () => api.conectar().catch(() => {
+  return /* @__PURE__ */ React.createElement("div", { style: { background: "var(--card)", border: "0.5px solid var(--border)", borderRadius: 20, padding: 20 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2 flex-wrap", style: { marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2", style: { fontSize: 13, fontWeight: 500, color: "var(--text-primary)" } }, /* @__PURE__ */ React.createElement(Calendar, { size: 15 }), " Google Calendar"), st.conectado ? /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-400 border border-green-300 dark:border-green-800" }, "Conectado") : /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500" }, "Sin conectar")), !st.conectado ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 } }, "Jarvis lee los eventos de tus calendarios de Google (los pr\xF3ximos 14 d\xEDas) y escribe los avisos de tus objetivos y eventos (la rutina no) en un calendario propio, \u201CJarvis\u201D, con alarma: el celular te avisa aunque Jarvis est\xE9 cerrado."), /* @__PURE__ */ React.createElement("button", { onClick: () => api.conectar().catch(() => {
   }), disabled: st.ocupado || !st.hayCuenta, className: btnPrincipal }, /* @__PURE__ */ React.createElement(Calendar, { size: 15 }), " ", st.ocupado ? "Conectando\u2026" : "Conectar Google Calendar"), !st.hayCuenta && /* @__PURE__ */ React.createElement("p", { className: "text-[11.5px] text-neutral-500 mt-2" }, "Hace falta haber entrado a Jarvis con tu cuenta de Google.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 } }, st.email ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Cuenta ", /* @__PURE__ */ React.createElement("b", null, st.email), ". ") : null, ultima ? "\xDAltima lectura: " + ultima + "." : "Todav\xEDa no se ley\xF3 nada.", st.calendarios && st.calendarios.length ? " " + st.calendarios.length + (st.calendarios.length === 1 ? " calendario." : " calendarios.") : ""), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 flex-wrap" }, /* @__PURE__ */ React.createElement("button", { onClick: () => api.refrescar().catch(() => {
   }), disabled: st.ocupado, className: btnPrincipal }, /* @__PURE__ */ React.createElement(RefreshCw, { size: 14, className: st.ocupado ? "animate-spin" : "" }), st.ocupado ? "Leyendo\u2026" : "Actualizar"), /* @__PURE__ */ React.createElement(
     "button",
@@ -10001,7 +10785,14 @@ function GoogleCalendarCard() {
     },
     /* @__PURE__ */ React.createElement(X, { size: 14 }),
     " Desconectar"
-  ))), st.error && !apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300" }, st.error), apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 space-y-1" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Falta un paso \xFAnico en Google Cloud:"), " habilitar la API de Google Calendar en el proyecto ", /* @__PURE__ */ React.createElement("b", null, "jarvis-6f7a8"), "."), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("a", { href: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=jarvis-6f7a8", target: "_blank", rel: "noopener noreferrer", className: "underline font-semibold" }, "Abrir la API de Calendar"), " ", "\u2192 \u201CHabilitar\u201D. Esper\xE1 un minuto y toc\xE1 \u201CActualizar\u201D.")), st.conectado && /* @__PURE__ */ React.createElement("div", { className: "mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "text-[11px] font-bold uppercase tracking-wide text-neutral-500 mb-2" }, "Lo que viene"), porDia.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "text-[12px] text-neutral-500" }, st.ultima ? "Nada en tus calendarios para los pr\xF3ximos 14 d\xEDas." : "Toc\xE1 \u201CActualizar\u201D para leer tus calendarios.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-3" }, porDia.map((g) => /* @__PURE__ */ React.createElement("div", { key: g.fecha }, /* @__PURE__ */ React.createElement("div", { className: "text-[12px] font-semibold text-amber-700 dark:text-amber-400 mb-1" }, nombreDia(g.fecha)), /* @__PURE__ */ React.createElement("div", { className: "space-y-1" }, g.items.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.id, className: "flex items-start gap-2 text-[12.5px]" }, /* @__PURE__ */ React.createElement("span", { className: "tabular-nums text-neutral-500 shrink-0", style: { width: 62 } }, e.todoElDia ? "Todo el d\xEDa" : e.hora), /* @__PURE__ */ React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5", style: { background: e.color || "#C9A227" } }), /* @__PURE__ */ React.createElement("span", { className: "min-w-0" }, /* @__PURE__ */ React.createElement("span", { style: { color: "var(--text-primary)" } }, e.titulo), e.calendario && /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, " \xB7 ", e.calendario))))))))), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500 mt-4 leading-relaxed" }, "El permiso de Google dura una hora en cada aparato; cuando vence, \u201CActualizar\u201D lo renueva con un toque. Lo le\xEDdo viaja con tu cuenta, as\xED que el celular ve lo que se ley\xF3 en la compu."));
+  )), (() => {
+    const sy = api.estadoSync ? api.estadoSync() : null;
+    if (!sy) return null;
+    const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : null;
+    return /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-1.5" }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Avisos en Google Calendar"), !sy.activo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Falta darle a Jarvis permiso para ", /* @__PURE__ */ React.createElement("b", null, "escribir"), " en tu Calendario (hoy s\xF3lo puede leer)."), /* @__PURE__ */ React.createElement("button", { onClick: () => api.conectar().catch(() => {
+    }), disabled: st.ocupado, className: btnPrincipal }, /* @__PURE__ */ React.createElement(CalendarPlus, { size: 14 }), " Dar permiso y mandar mis avisos")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, sy.cuantos, " ", sy.cuantos === 1 ? "aviso" : "avisos", " en el calendario \u201CJarvis\u201D", cuando ? " \xB7 \xFAltima vez " + cuando : "", ".", " ", "Se manda solo cada vez que prend\xE9s o cambi\xE1s una campanita, mientras el permiso est\xE9 vivo (dura una hora; \u201CActualizar\u201D lo renueva)."), /* @__PURE__ */ React.createElement("button", { onClick: () => (st.tokenVivo ? api.sincronizarAvisos() : api.refrescar()).catch(() => {
+    }), disabled: st.ocupado, className: btnSecundario }, /* @__PURE__ */ React.createElement(RefreshCw, { size: 14 }), " Mandar mis avisos ahora")), sy.error === "SIN_PERMISO_ESCRITURA" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "Google no dej\xF3 escribir: en la ventanita hay que dejar tildado el permiso del Calendario. Volv\xE9 a tocar \u201CDar permiso\u201D."), sy.error && sy.error !== "SIN_PERMISO_ESCRITURA" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "No pude escribir en Calendar: ", sy.error));
+  })()), st.error && !apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300" }, st.error), apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 space-y-1" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Falta un paso \xFAnico en Google Cloud:"), " habilitar la API de Google Calendar en el proyecto ", /* @__PURE__ */ React.createElement("b", null, "jarvis-6f7a8"), "."), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("a", { href: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=jarvis-6f7a8", target: "_blank", rel: "noopener noreferrer", className: "underline font-semibold" }, "Abrir la API de Calendar"), " ", "\u2192 \u201CHabilitar\u201D. Esper\xE1 un minuto y toc\xE1 \u201CActualizar\u201D.")), st.conectado && /* @__PURE__ */ React.createElement("div", { className: "mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "text-[11px] font-bold uppercase tracking-wide text-neutral-500 mb-2" }, "Lo que viene"), porDia.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "text-[12px] text-neutral-500" }, st.ultima ? "Nada en tus calendarios para los pr\xF3ximos 14 d\xEDas." : "Toc\xE1 \u201CActualizar\u201D para leer tus calendarios.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-3" }, porDia.map((g) => /* @__PURE__ */ React.createElement("div", { key: g.fecha }, /* @__PURE__ */ React.createElement("div", { className: "text-[12px] font-semibold text-amber-700 dark:text-amber-400 mb-1" }, nombreDia(g.fecha)), /* @__PURE__ */ React.createElement("div", { className: "space-y-1" }, g.items.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.id, className: "flex items-start gap-2 text-[12.5px]" }, /* @__PURE__ */ React.createElement("span", { className: "tabular-nums text-neutral-500 shrink-0", style: { width: 62 } }, e.todoElDia ? "Todo el d\xEDa" : e.hora), /* @__PURE__ */ React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5", style: { background: e.color || "#C9A227" } }), /* @__PURE__ */ React.createElement("span", { className: "min-w-0" }, /* @__PURE__ */ React.createElement("span", { style: { color: "var(--text-primary)" } }, e.titulo), e.calendario && /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, " \xB7 ", e.calendario))))))))), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500 mt-4 leading-relaxed" }, "El permiso de Google dura una hora en cada aparato; cuando vence, \u201CActualizar\u201D lo renueva con un toque. Lo le\xEDdo viaja con tu cuenta, as\xED que el celular ve lo que se ley\xF3 en la compu."));
 }
 const NotasStore = function() {
   const notas = /* @__PURE__ */ new Map();
@@ -12466,7 +13257,7 @@ const AYUDA = {
     botones: [
       ["Click en un bloque", "concreta qu\xE9 hac\xE9s en esa franja ESTA semana (la rutina queda intacta)."],
       ["Click en una celda vac\xEDa", "crea una actividad para ese d\xEDa."],
-      ["Reiniciar semana", "borra las concreciones y las actividades sueltas; vuelve la estructura pura."],
+      ["Reiniciar semana", "borra las concreciones y las actividades sueltas, y desagenda los objetivos no acoplados a la rutina; queda la rutina y lo acoplado a ella."],
       ["Volver a la rutina", "deshace la concreci\xF3n de un bloque puntual."]
     ],
     reglas: [
@@ -12624,6 +13415,7 @@ function App() {
   const completadosRef = useRef({});
   const objOverridesRef = useRef({});
   const objOcultosRef = useRef([]);
+  const corteObjRef = useRef(void 0);
   const esObjPropio = (o) => !!(o && (o.manual || String(o.id).indexOf("man-") === 0 || String(o.id).indexOf("rec-") === 0));
   function aplicarOverridesObj(lista) {
     const ovr = objOverridesRef.current || {};
@@ -12680,6 +13472,7 @@ function App() {
     return objs.map((o) => {
       const a = asig[o.id];
       if (!a) return o;
+      if (a.quitado) return { ...o, dia: null, hora: null };
       return {
         ...o,
         dia: o.dia || a.dia || null,
@@ -12727,6 +13520,7 @@ function App() {
       }
       SEMANA_OVERRIDES = await loadState("martin:semana_overrides", {});
       podarSemanaVencida(/* @__PURE__ */ new Date());
+      corteObjRef.current = await loadState("martin:corte_objetivos", null);
       RUTINA_GENERAL = await loadState("martin:rutina_general", []);
       {
         const evGuardados = await loadState("martin:eventos", []);
@@ -12866,6 +13660,16 @@ function App() {
       setAsignaciones(nuevasAsig);
       setObjetivosState((prev) => prev.map((o) => o.id === id ? { ...o, dia, hora: hora || null, duracion: hora ? dur || o.duracion || 60 : o.duracion } : o));
     }
+    const previo = (objetivos || []).find((o) => o.id === id);
+    if (previo && (previo.acoples || previo.acople)) {
+      setObjetivosPersist((prev) => prev.map((o) => o.id === id ? { ...o, acoples: null, acople: null } : o));
+    }
+    if (previo && window.JarvisNotif && window.JarvisNotif.esta(`obj::${id}`)) {
+      aplicarAvisoObjetivo(
+        { ...previo, dia, hora: hora || null, acoples: null, acople: null },
+        { avisar: !!(dia && hora), ant: avisoDe(`obj::${id}`).ant }
+      );
+    }
   }
   useEffect(() => {
     if (loaded) saveState("martin:checklists", checklists);
@@ -12973,8 +13777,9 @@ function App() {
     setRutinaTick((t) => t + 1);
   }
   const esDeSemana = (b) => !!(b && b.origen === "semana");
+  const objetivoSueltoEnSemana = (o) => !!(o && o.dia && !o.completado && !o.esRecurrente && o.recurrencia !== "mensual" && String(o.id).indexOf("rec-") !== 0 && (o.archivado || !acopleVigente(o)));
   function cuentaSemana() {
-    let n = 0;
+    let n = (objetivos || []).filter(objetivoSueltoEnSemana).length;
     Object.keys(BLOQUES_CUSTOM || {}).forEach((d) => {
       n += (BLOQUES_CUSTOM[d] || []).filter(esDeSemana).length;
     });
@@ -12997,7 +13802,22 @@ function App() {
     });
     SEMANA_OVERRIDES = ovr;
     saveState("martin:semana_overrides", SEMANA_OVERRIDES);
+    desagendarObjetivosSueltos();
     setRutinaTick((t) => t + 1);
+  }
+  function desagendarObjetivosSueltos() {
+    const sueltos = (objetivos || []).filter(objetivoSueltoEnSemana);
+    if (!sueltos.length) return 0;
+    const ids = new Set(sueltos.map((o) => String(o.id)));
+    setAsignaciones((prev) => {
+      const asig = { ...prev };
+      sueltos.forEach((o) => {
+        asig[o.id] = { dia: null, hora: null, quitado: true };
+      });
+      return asig;
+    });
+    setObjetivosState((prev) => prev.map((o) => ids.has(String(o.id)) ? { ...o, dia: null, hora: null, acople: null, acoples: null } : o));
+    return sueltos.length;
   }
   function agregarBloqueCustom(dayKey, b) {
     const aviso = b && b._aviso;
@@ -13171,7 +13991,7 @@ function App() {
       [{ ...limpio, id: "man-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6), manual: true }],
       /* @__PURE__ */ new Date()
     )[0];
-    aplicarAviso(`obj::${nuevo.id}`, { titulo: itemTitulo(nuevo), hora: nuevo.hora, dia: nuevo.dia, area: nuevo.categoria, duracion: nuevo.duracion }, _aviso);
+    aplicarAvisoObjetivo(nuevo, _aviso);
     setManuales((prev) => {
       const next = [...prev, nuevo];
       saveState("martin:objetivos_manuales", next);
@@ -13359,8 +14179,9 @@ function App() {
   }
   const aplicarLP = useCallback((fn) => {
     setLpModel((prev) => {
-      const next = typeof fn === "function" ? fn(prev) : fn;
-      if (!next || next === prev) return prev;
+      const crudo = typeof fn === "function" ? fn(prev) : fn;
+      if (!crudo || crudo === prev) return prev;
+      const next = normalizarFechasLP(crudo);
       saveState(LP_MODEL_KEY, next);
       const tax = modeloATaxonomia(next);
       tax.forEach((t) => {
@@ -13376,7 +14197,17 @@ function App() {
   }, []);
   const lpObjetivosCompat = useMemo(() => (lpModel.objetivos || []).map((o) => {
     const r = rutaLP(lpModel, o);
-    return { id: o.id, area: r.area, seccion: r.seccion, subseccion: r.subseccion, titulo: o.titulo, completado: o.completado, hitos: o.hitos || [] };
+    return {
+      id: o.id,
+      area: r.area,
+      seccion: r.seccion,
+      subseccion: r.subseccion,
+      titulo: o.titulo,
+      completado: o.completado,
+      vivo: objetivoVivo(lpModel, o),
+      fecha_objetivo: o.fecha_objetivo || null,
+      hitos: o.hitos || []
+    };
   }), [lpModel]);
   const marcarHitoLP = useCallback((lpId, hitoId, done) => {
     aplicarLP((m) => ({
@@ -13428,13 +14259,17 @@ function App() {
     if (Object.keys(resto).length) setObjetivosPersist((prev) => prev.map((x) => String(x.id) === String(o.id) ? { ...x, ...resto } : x));
     const clave = `obj::${o.id}`;
     if (window.JarvisNotif && window.JarvisNotif.esta(clave)) {
-      aplicarAviso(clave, { titulo: resto.tarea || itemTitulo(o), hora: nHora, dia: nDia, area: o.categoria, duracion: o.duracion }, { avisar: !!(nDia && nHora), ant: null });
+      const mueve = dia !== void 0 || hora !== void 0;
+      aplicarAvisoObjetivo(
+        { ...o, ...resto, dia: nDia, hora: nHora, acoples: mueve ? null : o.acoples, acople: mueve ? null : o.acople },
+        { avisar: !!(nDia && nHora), ant: avisoDe(clave).ant }
+      );
     }
   }
   function borrarObjetivoJarvis(o) {
     if (!o || String(o.id).startsWith("rec-")) return;
     setObjetivosPersist((prev) => prev.filter((x) => String(x.id) !== String(o.id)));
-    if (window.JarvisNotif) window.JarvisNotif.desmarcar(`obj::${o.id}`);
+    quitarAvisoObjetivo(o.id);
   }
   function editarEventoJarvis(ev, cambios) {
     if (!ev) return;
@@ -13510,9 +14345,41 @@ function App() {
     const id = setInterval(() => setNow(/* @__PURE__ */ new Date()), 6e4);
     return () => clearInterval(id);
   }, []);
+  const objetivosAvisoRef = useRef({ loaded: false, lista: [] });
+  useEffect(() => {
+    objetivosAvisoRef.current = { loaded, lista: objetivos || [] };
+  }, [objetivos, loaded]);
+  useEffect(() => {
+    window.JarvisNotifSaltear = (clave) => {
+      if (String(clave).indexOf("obj::") !== 0) return false;
+      const st = objetivosAvisoRef.current;
+      if (!st.loaded) return false;
+      const id = String(clave).slice(5).split("@")[0];
+      const o = st.lista.find((x) => String(x.id) === id);
+      if (!o) return String(id).indexOf("rec-") !== 0;
+      return !!(o.completado || o.archivado || !o.dia);
+    };
+    return () => {
+      delete window.JarvisNotifSaltear;
+    };
+  }, []);
   useEffect(() => {
     if (podarSemanaVencida(now) > 0) setRutinaTick((t) => t + 1);
   }, [now]);
+  useEffect(() => {
+    if (!loaded || corteObjRef.current === void 0) return;
+    const corte = ultimoCorteSemanal(now).toISOString();
+    const ultimo = corteObjRef.current;
+    if (ultimo && ultimo >= corte) return;
+    corteObjRef.current = corte;
+    saveState("martin:corte_objetivos", corte);
+    if (!ultimo) return;
+    const n = desagendarObjetivosSueltos();
+    if (n) {
+      console.log(`[Jarvis] corte semanal: ${n} objetivo(s) sin acople volvieron a Obj. semanales sin fecha`);
+      setRutinaTick((t) => t + 1);
+    }
+  }, [now, loaded]);
   const weekDates = getWeekDates(now);
   const urgentesCount = objetivos.filter((o) => o.prioridad === "urgente" && !o.completado).length;
   const semanalCount = objetivos.filter((o) => o.prioridad === "semanal" && !o.completado).length;

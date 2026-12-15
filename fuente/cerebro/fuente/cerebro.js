@@ -1,0 +1,895 @@
+// ═══════════════════════════════════════════════════════════════════════════
+//  JARVIS — CEREBRO  (Cloudflare Worker, un solo archivo)
+//  Fase 1: avisos con la app cerrada (Web Push)
+//  Fase 2: hablarle a Jarvis (audio → Whisper → intérprete → Bandeja)
+//  Fase 4: Jarvis habla primero (resumen mañana/noche, choques, "¿qué tengo hoy?")
+// ───────────────────────────────────────────────────────────────────────────
+//  Qué hace:
+//   • Cada pocos minutos (Cron Trigger) recorre los aparatos que activaron los
+//     avisos, lee las marcas de la campanita 🔔 (martin:notif) de cada cuenta y
+//     manda una notificación push a los que les toca. Es la MISMA regla que usa
+//     la app (momentoDe/tick): mismo día, misma anticipación, misma ventana de
+//     30 minutos tarde, mismos textos y la misma etiqueta (tag), así que si la
+//     app además está abierta, el aviso de la app y el push se REEMPLAZAN entre
+//     sí en vez de duplicarse.
+//   • NO modifica nada de la agenda. Lo único que escribe es su propia libreta
+//     jarvis/{uid}/cerebro/estado (qué avisos ya mandó) y borra las
+//     suscripciones vencidas en jarvis/{uid}/aparatos.
+//
+//  Rutas:
+//   GET  /salud   → chequea que los secretos estén y que Firestore responda.
+//   POST /voz     → {audio: base64 WAV} o {texto}. Transcribe con Whisper
+//                   (Workers AI, binding "AI"), interpreta con reglas y deja
+//                   la propuesta en jarvis/{uid}/bandeja para que el Señor
+//                   la confirme. Nada se agenda solo.
+//   POST /probar  → manda un push de prueba a los aparatos de QUIEN LLAMA.
+//                   Se identifica con el token de login de Firebase; la lectura
+//                   de sus aparatos se hace CON ESE TOKEN, así que las reglas de
+//                   Firestore (lista de mails autorizados) deciden quién puede.
+//
+//  Secretos (Settings › Variables and Secrets, tipo "Secret"):
+//   FIREBASE_SA    → el contenido COMPLETO del .json de la cuenta de servicio
+//   VAPID_PUBLIC   → clave pública VAPID (base64url)
+//   VAPID_PRIVATE  → clave privada VAPID (base64url)
+//   VAPID_SUBJECT  → mailto:su-mail@gmail.com
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PROYECTO = "jarvis-6f7a8";
+const ZONA_DEF = "America/Argentina/Buenos_Aires";
+const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
+const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
+const VERSION = "fase4c-2026-10-03";
+
+// ─── Entrada ───────────────────────────────────────────────────────────────
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+    try {
+      if (url.pathname === "/salud") return json(await salud(env));
+      if (url.pathname === "/probar" && req.method === "POST") return json(await probar(req, env));
+      if (url.pathname === "/voz" && req.method === "POST") return json(await voz(req, env));
+      if (url.pathname === "/" || url.pathname === "") {
+        return json({ jarvis: "cerebro", version: VERSION, rutas: ["/salud", "POST /probar", "POST /voz"] });
+      }
+      return json({ error: "ruta desconocida" }, 404);
+    } catch (e) {
+      return json({ error: String((e && e.message) || e) }, e && e.status ? e.status : 500);
+    }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(revisar(env).catch((e) => console.log("[cerebro] revisar falló:", e && e.message)));
+  },
+};
+
+function cors() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  };
+}
+function json(obj, status) {
+  return new Response(JSON.stringify(obj, null, 2), {
+    status: status || 200,
+    headers: Object.assign({ "Content-Type": "application/json; charset=utf-8" }, cors()),
+  });
+}
+function falla(msg, status) { const e = new Error(msg); e.status = status; return e; }
+
+// ─── Revisión periódica (el "despertador") ────────────────────────────────
+async function revisar(env, opciones) {
+  const ahoraMs = (opciones && opciones.ahora) || Date.now();
+  const tk = await tokenServicio(env);
+  const aparatos = await todosLosAparatos(tk);            // { uid: [ {id, sub, zona} ] }
+  const resumen = { cuentas: 0, enviados: 0, vencidos: 0, errores: 0 };
+
+  for (const uid of Object.keys(aparatos)) {
+    resumen.cuentas++;
+    const lista = aparatos[uid];
+    const zona = (lista.find((a) => a.zona) || {}).zona || ZONA_DEF;
+    const datos = await leerDatos(uid, tk, ["martin:notif", "martin:eventos", "martin:jarvis_resumen"]);
+    const cfg = datos["martin:notif"] || {};
+    const t = ahoraEn(zona, ahoraMs);
+    const pend = avisosQueTocan(cfg, t).concat(resumenesQueTocan(datos, t));
+    if (!pend.length) continue;
+
+    const estado = await leerEstado(uid, tk);
+    const enviados = estado.enviados || {};
+    const nuevos = pend.filter((p) => !enviados[p.id]);
+    if (!nuevos.length) continue;
+
+    for (const p of nuevos) {
+      for (const ap of lista) {
+        if (ap.muerta) continue;
+        const r = await enviarPush(ap.sub, { titulo: p.titulo, cuerpo: p.cuerpo, tag: p.tag, url: "./index.html" }, env, { ttl: 1800 });
+        if (r.vencida) {
+          resumen.vencidos++;
+          await borrarAparato(uid, ap.id, tk).catch(() => {});
+          ap.muerta = true;
+        } else if (r.ok) resumen.enviados++;
+        else resumen.errores++;
+      }
+      // Se anota aunque algún aparato haya fallado: reintentar cada 2 minutos
+      // durante media hora sería peor (el que sí lo recibió, lo recibiría 15 veces).
+      enviados[p.id] = ahoraMs;
+    }
+    // Poda: lo de más de 3 días ya no hace falta recordarlo.
+    const lim = ahoraMs - 3 * 86400000;
+    Object.keys(enviados).forEach((k) => { if (enviados[k] < lim) delete enviados[k]; });
+    await guardarEstado(uid, { enviados, ultima: ahoraMs }, tk);
+    aparatos[uid] = lista.filter((a) => !a.muerta);
+  }
+  console.log("[cerebro] revisión:", JSON.stringify(resumen));
+  return resumen;
+}
+
+// ─── La regla de los avisos: copia fiel de momentoDe()/tick() de la app ────
+function aMin(h) { const p = String(h || "").split(":"); return (+p[0] || 0) * 60 + (+p[1] || 0); }
+
+function ahoraEn(zona, ms) {
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: zona, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", weekday: "long", hourCycle: "h23",
+  });
+  const p = {};
+  f.formatToParts(new Date(ms)).forEach((x) => { p[x.type] = x.value; });
+  return {
+    fecha: p.year + "-" + p.month + "-" + p.day,
+    dia: p.weekday,                       // "Monday"… igual que DIAS[].key de la app
+    diaMes: +p.day,
+    min: (+p.hour % 24) * 60 + (+p.minute),
+  };
+}
+
+function momentoDe(m, t, antGral) {
+  if (!m || !m.hora) return null;
+  if (m.diaMes) { if (t.diaMes !== +m.diaMes) return null; }
+  else if (m.fecha) { if (m.fecha !== t.fecha) return null; }
+  else if (m.dia !== t.dia) return null;
+  const ant = (m.ant === 0 || m.ant) ? +m.ant : antGral;
+  return aMin(m.hora) - ant;
+}
+
+function avisosQueTocan(cfg, t) {
+  const marcas = cfg.marcas || {};
+  const antGral = cfg.anticipacion == null ? 10 : +cfg.anticipacion;
+  const out = [];
+  Object.keys(marcas).forEach((k) => {
+    const m = marcas[k];
+    const objetivo = momentoDe(m, t, antGral);
+    if (objetivo == null) return;
+    const atraso = t.min - objetivo;
+    if (atraso < 0 || atraso > VENTANA_TARDE) return;
+    const falta = aMin(m.hora) - t.min;
+    const titulo = falta > 0 ? ("En " + falta + " min: " + m.titulo)
+                 : falta === 0 ? ("Ahora: " + m.titulo)
+                 : ("Ya empezó (" + m.hora + "): " + m.titulo);
+    const id = k + "|" + t.fecha;
+    out.push({ id, tag: "jarvis-" + id, titulo, cuerpo: m.hora + (m.area ? " · " + m.area : "") });
+  });
+  return out;
+}
+
+
+// ─── Fase 4: la agenda de un día y los resúmenes ──────────────────────────
+// Fuentes: los EVENTOS (martin:eventos) y todo lo marcado con 🔔 (martin:notif:
+// rutina, objetivos, recurrentes). Lo que no tiene campanita no lo ve el
+// cerebro: la rutina completa la arma la app, no el servidor.
+const RESUMEN_DEF = { activo: true, manana: "07:30", noche: "21:30" };
+
+function agendaDe(datos, fecha) {
+  const ds = diaSemana(fecha), diaKey = DIAS_EN[ds], diaMes = +fecha.slice(8);
+  const items = [];
+  (Array.isArray(datos["martin:eventos"]) ? datos["martin:eventos"] : []).forEach((e) => {
+    if (e && e.fecha === fecha && !e.hecho && e.titulo) items.push({ titulo: e.titulo, hora: e.hora || null, dur: +e.duracion || 30, origen: "evento" });
+  });
+  const marcas = (datos["martin:notif"] && datos["martin:notif"].marcas) || {};
+  Object.keys(marcas).forEach((k) => {
+    const m = marcas[k];
+    if (!m || m.prueba || /^evt::/.test(k)) return;              // los eventos ya están arriba
+    const toca = m.diaMes ? +m.diaMes === diaMes : m.fecha ? m.fecha === fecha : m.dia === diaKey;
+    if (toca && m.titulo) items.push({ titulo: m.titulo, hora: m.hora || null, dur: +m.duracion || 30, origen: "rutina" });
+  });
+  // Sin repetidos (mismo título y hora) y ordenado: primero lo que tiene hora.
+  const vistos = {};
+  return items.filter((x) => { const c = x.titulo + "|" + x.hora; if (vistos[c]) return false; vistos[c] = 1; return true; })
+    .sort((a, b) => (a.hora ? aMin(a.hora) : 9999) - (b.hora ? aMin(b.hora) : 9999));
+}
+
+function choquesDe(items) {
+  const conHora = items.filter((x) => x.hora);
+  const out = [];
+  for (let i = 0; i < conHora.length; i++) for (let j = i + 1; j < conHora.length; j++) {
+    const a = conHora[i], b = conHora[j];
+    const a0 = aMin(a.hora), b0 = aMin(b.hora);
+    if (a0 < b0 + b.dur && b0 < a0 + a.dur) out.push([a, b]);
+  }
+  return out;
+}
+
+function listaCorta(items, max) {
+  const n = max || 4;
+  const t = items.slice(0, n).map((x) => (x.hora ? x.hora + " " : "") + x.titulo).join(" · ");
+  return items.length > n ? t + " · y " + (items.length - n) + " más" : t;
+}
+
+function textoChoques(ch) {
+  if (!ch.length) return "";
+  const [a, b] = ch[0];
+  return " ⚠️ Se pisan " + a.titulo + " (" + a.hora + ") y " + b.titulo + " (" + b.hora + ")" + (ch.length > 1 ? " y " + (ch.length - 1) + " cruce" + (ch.length > 2 ? "s" : "") + " más" : "") + ".";
+}
+
+function resumenesQueTocan(datos, t) {
+  const cfg = Object.assign({}, RESUMEN_DEF, datos["martin:jarvis_resumen"] || {});
+  if (cfg.activo === false) return [];
+  const out = [];
+  [["manana", cfg.manana], ["noche", cfg.noche]].forEach(([tipo, hora]) => {
+    if (!hora) return;
+    const atraso = t.min - aMin(hora);
+    if (atraso < 0 || atraso > VENTANA_TARDE) return;
+    const id = "resumen-" + tipo + "|" + t.fecha;
+    if (tipo === "manana") {
+      const hoy = agendaDe(datos, t.fecha);
+      out.push({
+        id, tag: "jarvis-" + id, titulo: "Buen día, Señor ☀️",
+        cuerpo: (hoy.length ? "Hoy: " + listaCorta(hoy) + "." : "Hoy no tiene nada agendado.") + textoChoques(choquesDe(hoy)),
+      });
+    } else {
+      const hoy = agendaDe(datos, t.fecha).filter((x) => x.origen === "evento");
+      const man = agendaDe(datos, fechaMas(t.fecha, 1));
+      out.push({
+        id, tag: "jarvis-" + id, titulo: "Repaso de la noche 🌙",
+        cuerpo: (hoy.length ? "Quedó sin tachar: " + listaCorta(hoy, 3) + ". " : "Hoy no quedó nada pendiente. ") +
+          (man.length ? "Mañana: " + listaCorta(man) + "." : "Mañana tiene el día libre.") + textoChoques(choquesDe(man)),
+      });
+    }
+  });
+  return out;
+}
+
+// Respuesta hablada a "¿qué tengo hoy / mañana / el jueves?"
+function respuestaAgenda(items, cuando) {
+  const Cuando = cuando.charAt(0).toUpperCase() + cuando.slice(1);
+  if (!items.length) return Cuando + " tiene el día libre, Señor.";
+  const partes = items.slice(0, 6).map((x) => (x.hora ? "a las " + x.hora + ", " : "") + x.titulo);
+  let txt = Cuando + " tiene " + (items.length === 1 ? "una cosa" : items.length + " cosas") + ", Señor: " + partes.join("; ") +
+    (items.length > 6 ? "; y " + (items.length - 6) + " más" : "") + ".";
+  const ch = choquesDe(items);
+  if (ch.length) txt += " Ojo: " + ch[0][0].titulo + " y " + ch[0][1].titulo + " se pisan.";
+  return txt;
+}
+
+async function leerDatos(uid, tk, claves) {
+  const mask = claves.map((k) => "mask.fieldPaths=" + encodeURIComponent("datos.`" + k + "`")).join("&");
+  const d = await fsFetch("/jarvis/" + uid + "?" + mask, tk);
+  const out = {};
+  if (!d || !d.fields) return out;
+  const datos = desdeFS({ mapValue: { fields: d.fields } }).datos || {};
+  claves.forEach((k) => {
+    const e = datos[k];
+    if (!e || e.borrado || typeof e.v !== "string") return;
+    try { out[k] = JSON.parse(e.v); } catch (_) {}
+  });
+  return out;
+}
+
+// ─── /salud y /probar ──────────────────────────────────────────────────────
+async function salud(env) {
+  const faltan = ["FIREBASE_SA", "VAPID_PUBLIC", "VAPID_PRIVATE", "VAPID_SUBJECT"].filter((k) => !env[k]);
+  if (faltan.length) return { ok: false, version: VERSION, problema: "Faltan secretos: " + faltan.join(", ") };
+  let sa;
+  try { sa = JSON.parse(env.FIREBASE_SA); } catch (_) {
+    return { ok: false, version: VERSION, problema: "FIREBASE_SA no es un JSON válido: hay que pegar el contenido COMPLETO del archivo .json" };
+  }
+  if (sa.project_id !== PROYECTO) return { ok: false, version: VERSION, problema: "La credencial es del proyecto '" + sa.project_id + "', se esperaba " + PROYECTO };
+  try { await vapidLlaves(env); } catch (e) { return { ok: false, version: VERSION, problema: "Claves VAPID inválidas: " + e.message }; }
+  try {
+    const tk = await tokenServicio(env);
+    const ap = await todosLosAparatos(tk);
+    const n = Object.values(ap).reduce((s, l) => s + l.length, 0);
+    return { ok: true, version: VERSION, oido: !!env.AI, cuentasConAvisos: Object.keys(ap).length, aparatos: n };
+  } catch (e) {
+    return { ok: false, version: VERSION, problema: "Firestore no respondió: " + e.message };
+  }
+}
+
+async function probar(req, env) {
+  const h = req.headers.get("Authorization") || "";
+  const idToken = h.replace(/^Bearer\s+/i, "");
+  if (!idToken) throw falla("Falta el token de login", 401);
+  let uid;
+  try { uid = JSON.parse(texto(b64urlDec(idToken.split(".")[1]))).user_id; } catch (_) { throw falla("Token ilegible", 401); }
+  if (!uid) throw falla("Token sin usuario", 401);
+  // Se lee con el token DEL USUARIO: si no es quien dice ser, o no está en la
+  // lista de autorizados, Firestore lo rechaza. El cerebro no decide permisos.
+  const r = await fetch(FS + "/jarvis/" + uid + "/aparatos?pageSize=50", { headers: { Authorization: "Bearer " + idToken } });
+  if (r.status === 401 || r.status === 403) throw falla("Firestore no autorizó esta cuenta", 403);
+  if (!r.ok) throw falla("Firestore respondió " + r.status, 502);
+  const docs = ((await r.json()).documents) || [];
+  if (!docs.length) return { ok: false, enviados: 0, problema: "Esta cuenta no tiene aparatos con avisos activados" };
+  let enviados = 0; const fallas = [];
+  for (const d of docs) {
+    const ap = docAAparato(d);
+    if (!ap) continue;
+    const res = await enviarPush(ap.sub, {
+      titulo: "Jarvis, a sus órdenes",
+      cuerpo: "Prueba de aviso con la app cerrada. Si lee esto, el canal funciona.",
+      tag: "jarvis-prueba-push", url: "./index.html",
+    }, env, { ttl: 600 });
+    if (res.ok) enviados++; else fallas.push({ aparato: ap.id, status: res.status, detalle: res.detalle });
+  }
+  return { ok: enviados > 0, enviados, fallas };
+}
+
+
+// ─── /voz: el oído de Jarvis ───────────────────────────────────────────────
+// Quién llama se comprueba leyendo SU documento con SU token: si Firestore lo
+// deja, es él. La propuesta se guarda también con su token (regla "bandeja").
+async function usuario(req) {
+  const idToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!idToken) throw falla("Falta el token de login", 401);
+  let uid;
+  try { uid = JSON.parse(texto(b64urlDec(idToken.split(".")[1]))).user_id; } catch (_) { throw falla("Token ilegible", 401); }
+  if (!uid) throw falla("Token sin usuario", 401);
+  const r = await fetch(FS + "/jarvis/" + uid + "?mask.fieldPaths=updatedAt", { headers: { Authorization: "Bearer " + idToken } });
+  if (r.status === 401 || r.status === 403) throw falla("Firestore no autorizó esta cuenta", 403);
+  return { uid, idToken };
+}
+
+async function voz(req, env) {
+  const u = await usuario(req);
+  let body;
+  try { body = await req.json(); } catch (_) { throw falla("Pedido ilegible", 400); }
+  let dicho = String(body.texto || "").trim();
+  if (!dicho) {
+    if (!env.AI) throw falla("El cerebro no tiene el oído conectado (falta el binding AI de Workers AI)", 500);
+    if (!body.audio || body.audio.length < 1000) throw falla("No llegó audio", 400);
+    if (body.audio.length > 4000000) throw falla("El audio es demasiado largo (máximo ~60 segundos)", 413);
+    const r = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+      audio: body.audio, language: "es", vad_filter: true,
+      initial_prompt: "Jarvis, recordame mañana a las 15:30 llamar a Pérez. Agendá el jueves turno médico.",
+    });
+    dicho = String((r && r.text) || "").trim();
+  }
+  if (!dicho) return { ok: false, respuesta: "No le entendí, Señor. ¿Me lo repite?" };
+
+  const p = interpretar(dicho, ahoraEn(body.zona || ZONA_DEF, Date.now()));
+  if (p.tipo === "consulta") {
+    let respuesta = p.respuesta;
+    try {
+      const datos = await leerDatos(u.uid, u.idToken, ["martin:notif", "martin:eventos"]);
+      respuesta = respuestaAgenda(agendaDe(datos, p.fecha), p.cuando);
+    } catch (_) { respuesta = "No pude leer su agenda en este momento, Señor."; }
+    return { ok: true, texto: dicho, propuesta: { tipo: "consulta", fecha: p.fecha }, respuesta, guardado: false };
+  }
+  if (p.tipo === "app") return { ok: true, texto: dicho, propuesta: { tipo: "app", alternativa: p.alternativa || null }, respuesta: "", guardado: false };
+  if (p.tipo !== "evento") return { ok: true, texto: dicho, propuesta: p, respuesta: p.respuesta, guardado: false };
+
+  const id = "voz-" + Date.now();
+  const doc = {
+    origen: "voz", estado: "pendiente", creado: Date.now(), texto: dicho, respuesta: p.respuesta,
+    propuesta: { tipo: "evento", titulo: p.titulo, fecha: p.fecha, hora: p.hora, aviso: p.aviso, sinFecha: p.sinFecha },
+  };
+  const w = await fetch(FS + "/jarvis/" + u.uid + "/bandeja?documentId=" + id, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + u.idToken, "Content-Type": "application/json" },
+    body: JSON.stringify({ fields: aFS(doc).mapValue.fields }),
+  });
+  return { ok: true, id, texto: dicho, propuesta: doc.propuesta, respuesta: p.respuesta, guardado: w.ok };
+}
+
+// ─── Intérprete de órdenes habladas (reglas, sin IA) ─────────────────────────
+// Recibe lo que transcribió Whisper y la hora local ("t" de ahoraEn) y arma una
+// PROPUESTA: título, fecha, hora. No decide nada solo: la propuesta va a la
+// Bandeja y el Señor la confirma. Cubre la forma rioplatense de dictar:
+// "recordame mañana a las 3 llamar a Pérez", "el jueves a las 15:30 turno
+// médico", "anotá comprar yerba", "en 20 minutos sacar la ropa".
+
+const DIAS_ES = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
+const DIAS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const NUM = {
+  un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
+  once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18,
+  diecinueve: 19, veinte: 20, veinticinco: 25, treinta: 30, cuarenta: 40, cincuenta: 50,
+};
+const N_RE = "(\\d{1,2}|" + Object.keys(NUM).sort((a, b) => b.length - a.length).join("|") + ")";
+const numDe = (s) => (/^\d+$/.test(s) ? +s : NUM[s]);
+
+function sinTildes(s) { return s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+function pad(n) { return ("0" + n).slice(-2); }
+function hhmm(min) { return pad(Math.floor(min / 60)) + ":" + pad(min % 60); }
+function fechaMas(fecha, dias) {
+  const [y, m, d] = fecha.split("-").map(Number);
+  const x = new Date(Date.UTC(y, m - 1, d + dias));
+  return x.getUTCFullYear() + "-" + pad(x.getUTCMonth() + 1) + "-" + pad(x.getUTCDate());
+}
+function diaSemana(fecha) {
+  const [y, m, d] = fecha.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+function interpretar(textoOriginal, t, sinApp) {
+  const original = String(textoOriginal || "").trim();
+  // Se trabaja sobre una versión en minúsculas y sin tildes, pero se guarda
+  // la posición de cada recorte para sacar las mismas palabras del original.
+  let s = " " + sinTildes(original.toLowerCase()).replace(/[¿?¡!.,;]+/g, " ").replace(/\s+/g, " ") + " ";
+  let orig = " " + original.replace(/[¿?¡!.,;]+/g, " ").replace(/\s+/g, " ") + " ";
+  const quitar = (re) => {
+    const m = s.match(re);
+    if (!m) return null;
+    const i = m.index, L = m[0].length;
+    s = s.slice(0, i) + " " + s.slice(i + L);
+    orig = orig.slice(0, i) + " " + orig.slice(i + L);
+    return m;
+  };
+
+  // ¿Es una pregunta sobre la agenda? Por ahora no se responde acá.
+  // Objetivos semanales e "I have a dream": los resuelve la APP, que tiene la
+  // lista completa (acá no está). El cerebro sólo transcribe y se la pasa.
+  if (!sinApp && (/\b(objetivos?|i have a dream|largo plazo|suenos|sueno|hitos?)\b/.test(s) ||
+      /^\s*(jarvis\s+)?(borr|elimin|saca|saque|quita|cancel|cambi|move|mova|pasa|renombr|reprogram|posterg|edit|corre)\w*\b/.test(s) ||
+      /^\s*(jarvis\s+)?(ya (?!mismo\b)\w+|termine|complete|cumpli|tacha(me|lo)?|marca(me|lo)? (como )?(hech|cumplid))/.test(s) ||
+      /^\s*(jarvis\s+)?como (voy|vengo) con\b/.test(s))) {
+    // Si la app no encuentra a qué se refiere, usa esta otra lectura (un evento nuevo).
+    return { tipo: "app", texto: original, respuesta: "", alternativa: interpretar(textoOriginal, t, true) };
+  }
+
+  const esPregunta = /^\s*(jarvis\s+)?(que|cual|cuales|cuando|como|tengo algo|hay algo|decime|contame|leeme)\b.*\b(tengo|hay|agenda|hoy|manana|toca|viene|dia|semana)\b/.test(s)
+    || /^\s*(jarvis\s+)?(mi agenda|agenda de)\b/.test(s);
+  if (esPregunta && !/^\s*(jarvis\s+)?(anota|agenda(me)?\s|recorda|recordame|acordame|agrega|pone)/.test(s)) {
+    let f = t.fecha, cuando = "hoy";
+    const dm = s.match(/\b(domingo|lunes|martes|miercoles|jueves|viernes|sabado)\b/);
+    if (/pasado manana/.test(s)) { f = fechaMas(t.fecha, 2); cuando = "pasado mañana"; }
+    else if (/\bmanana\b/.test(s) && !/\b(la|esta) manana\b/.test(s)) { f = fechaMas(t.fecha, 1); cuando = "mañana"; }
+    else if (dm) {
+      let d = (DIAS_ES.indexOf(dm[1]) - diaSemana(t.fecha) + 7) % 7;
+      if (d === 0) d = 0;
+      f = fechaMas(t.fecha, d);
+      cuando = d === 0 ? "hoy" : "el " + ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][DIAS_ES.indexOf(dm[1])];
+    }
+    return { tipo: "consulta", texto: original, fecha: f, cuando, respuesta: "" };
+  }
+
+  // Muletillas y el pedido en sí ("Jarvis, recordame que…").
+  quitar(/^\s*(che\s+|hola\s+|ok\s+|oye\s+)?jarvis\s+/);
+  quitar(/\s(por favor|porfa)\s/);
+  quitar(/^\s*(recordame|recuerdame|acordate|acordame|anota(me)?|agenda(me)?|agrega(me)?|pone(me)?|apunta(me)?|avisame|necesito|quiero)(\s+(que|de|para))?\s/);
+  quitar(/^\s*(tengo que|hay que|tengo)\s/);
+
+  // ── HORA ───────────────────────────────────────────────────────────────
+  let hora = null, fecha = null, dHoraFecha = 0;
+
+  let m = quitar(new RegExp("\\s(?:en|dentro de)\\s+(media hora|un cuarto de hora|" + N_RE + "\\s+(minutos?|min|horas?|hs))\\s"));
+  if (m) {
+    let mins;
+    if (m[1] === "media hora") mins = 30;
+    else if (m[1] === "un cuarto de hora") mins = 15;
+    else mins = numDe(m[2]) * (/^h/.test(m[3]) ? 60 : 1);
+    const total = t.min + mins;
+    hora = hhmm(total % 1440);
+    dHoraFecha = Math.floor(total / 1440);
+  }
+  if (!hora) {
+    m = quitar(/\s(?:al|a la)\s+(mediodia|medianoche)\s/);
+    if (m) hora = m[1] === "mediodia" ? "12:00" : "00:00";
+  }
+  if (!hora) {
+    // "a las 15", "a las 15:30", "a las 3 y media", "a las 9 de la mañana",
+    // "a las 7 menos cuarto", "15 hs", "a la 1"
+    m = quitar(new RegExp(
+      "\\s(?:a\\s+las?|tipo|para\\s+las?|desde\\s+las?)\\s+" + N_RE + "(?:[:.](\\d{2}))?" +
+      "(?:\\s+(y media|y cuarto|menos cuarto|y " + N_RE + "))?" +
+      "(?:\\s*(?:hs|horas|h))?" +
+      "(?:\\s+(de la manana|de la tarde|de la noche|de la madrugada|am|pm|a m|p m))?\\s"));
+    if (!m) m = quitar(new RegExp("\\s" + N_RE + "(?:[:.](\\d{2}))?\\s*(?:hs|horas)(?:\\s+(y media|y cuarto|menos cuarto))?(?:\\s+(de la manana|de la tarde|de la noche))?\\s"));
+    if (m) {
+      let h = numDe(m[1]);
+      let mi = m[2] ? +m[2] : 0;
+      const extra = m[3] || "";
+      const franja = m[5] || m[4] && /de la|am|pm/.test(m[4]) && m[4] || "";
+      if (/y media/.test(extra)) mi = 30;
+      else if (/y cuarto/.test(extra)) mi = 15;
+      else if (/menos cuarto/.test(extra)) { h -= 1; mi = 45; }
+      else if (/^y /.test(extra)) mi = numDe(m[4]) || 0;
+      if (/tarde|noche|pm|p m/.test(franja) && h < 12) h += 12;
+      else if (/manana|madrugada|am|a m/.test(franja)) { if (h === 12) h = 0; }
+      else if (!franja && h >= 1 && h <= 7) h += 12;       // "a las 3" = 15:00
+      if (h >= 0 && h < 24 && mi < 60) hora = pad(h) + ":" + pad(mi);
+    }
+  }
+  // "a la mañana / a la tarde / a la noche" sin hora: se deja sin hora
+  // (es una franja, no un horario), pero se saca del título.
+  quitar(/\s(?:a|por|de)\s+la\s+(manana|tarde|noche)\s/);
+
+  // ── FECHA ──────────────────────────────────────────────────────────────
+  if (quitar(/\spasado manana\s/)) fecha = fechaMas(t.fecha, 2);
+  else if (quitar(/\s(hoy|esta noche|esta tarde)\s/)) fecha = t.fecha;
+  else if (quitar(/\smanana\s/)) fecha = fechaMas(t.fecha, 1);
+  if (!fecha) {
+    m = quitar(new RegExp("\\s(?:en|dentro de)\\s+" + N_RE + "\\s+dias\\s"));
+    if (m) fecha = fechaMas(t.fecha, numDe(m[1]));
+  }
+  if (!fecha) {
+    m = quitar(/\s(?:el\s+|este\s+|el proximo\s+|el otro\s+|proximo\s+)?(domingo|lunes|martes|miercoles|jueves|viernes|sabado)(?:\s+(\d{1,2}))?(?:\s+que viene)?\s/);
+    if (m) {
+      const objetivo = DIAS_ES.indexOf(m[1]);
+      const hoyDs = diaSemana(t.fecha);
+      let delta = (objetivo - hoyDs + 7) % 7;
+      if (delta === 0 && !/\seste\s/.test(m[0])) delta = 7;   // "el lunes" dicho un lunes = el que viene
+      fecha = fechaMas(t.fecha, delta);
+    }
+  }
+  if (!fecha) {
+    // "el 15", "el día 15", "el 15 de octubre", "15/10". Un número suelto sin
+    // "el" ni mes NO es fecha ("comprar 2 kilos"): no se toca.
+    m = quitar(new RegExp("\\s(?:el\\s+(?:dia\\s+)?|dia\\s+)?(\\d{1,2})\\s+de\\s+(" + MESES.join("|") + ")\\s"))
+      || quitar(/\s(?:el\s+(?:dia\s+)?)?(\d{1,2})[/-](\d{1,2})\s/)
+      || quitar(/\s(?:el\s+(?:dia\s+)?|dia\s+)(\d{1,2})\s/);
+    if (m) {
+      const d = +m[1];
+      const mesTxt = m[2] && isNaN(+m[2]) ? MESES.indexOf(m[2]) + 1 : (m[2] ? +m[2] : null);
+      let [y, mm, dd] = t.fecha.split("-").map(Number);
+      let mes = mesTxt;
+      if (!mes) { mes = mm; if (d < dd) mes += 1; }
+      else if (mes < mm || (mes === mm && d < dd)) y += 1;
+      if (mes > 12) { mes = 1; y += 1; }
+      if (d >= 1 && d <= 31 && mes >= 1 && mes <= 12) fecha = y + "-" + pad(mes) + "-" + pad(d);
+    }
+  }
+  if (!fecha && /\s(la semana que viene|la proxima semana)\s/.test(s)) {
+    quitar(/\s(la semana que viene|la proxima semana)\s/);
+    fecha = fechaMas(t.fecha, 7);
+  }
+
+  let sinFecha = false;
+  if (!fecha) { fecha = fechaMas(t.fecha, dHoraFecha); sinFecha = !hora; }
+  else if (dHoraFecha) fecha = fechaMas(fecha, dHoraFecha);
+
+  // Si dijo una hora que hoy ya pasó y no dijo día, es para mañana.
+  if (hora && fecha === t.fecha && !dHoraFecha) {
+    const [hh, mi] = hora.split(":").map(Number);
+    if (hh * 60 + mi < t.min - 5 && !/\shoy\s/.test(" " + sinTildes(original.toLowerCase()) + " ")) fecha = fechaMas(fecha, 1);
+  }
+
+  // ── TÍTULO ─────────────────────────────────────────────────────────────
+  let titulo = orig.replace(/\s+/g, " ").trim()
+    .replace(/^(que|de|para|el|la|a)\s+/i, "")
+    .replace(/\s+(que|de|para|a|y|el|la)$/i, "")
+    .trim();
+  if (!titulo) titulo = original;
+  titulo = titulo.charAt(0).toUpperCase() + titulo.slice(1);
+
+  const ds = diaSemana(fecha);
+  const nombreDia = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][ds];
+  const cuando = fecha === t.fecha ? "hoy" : fecha === fechaMas(t.fecha, 1) ? "mañana" : "el " + nombreDia + " " + (+fecha.slice(8));
+  const respuesta = "Entendido, Señor. " + titulo + ", " + (sinFecha ? "para hoy, sin horario" : cuando + (hora ? " a las " + hora : "")) +
+    (hora ? ". Le aviso antes." : ".") + " ¿Lo confirmo?";
+
+  return { tipo: "evento", texto: original, titulo, fecha, hora, dia: DIAS_EN[ds], sinFecha, aviso: !!hora, respuesta };
+}
+
+// ─── Firestore (REST) ──────────────────────────────────────────────────────
+let _tok = null;
+async function tokenServicio(env) {
+  if (_tok && _tok.exp > Date.now() + 60000) return _tok.t;
+  const sa = JSON.parse(env.FIREBASE_SA);
+  const ahora = Math.floor(Date.now() / 1000);
+  const sinFirma = b64urlTxt(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64urlTxt(JSON.stringify({
+    iss: sa.client_email, scope: "https://www.googleapis.com/auth/datastore",
+    aud: "https://oauth2.googleapis.com/token", iat: ahora, exp: ahora + 3600,
+  }));
+  const llave = await crypto.subtle.importKey("pkcs8", pemABytes(sa.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const firma = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", llave, bytes(sinFirma));
+  const r = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" + sinFirma + "." + b64url(firma),
+  });
+  const crudo = await r.text();
+  let j = {};
+  try { j = JSON.parse(crudo); } catch (_) { throw new Error("Google respondió algo raro (" + r.status + "): " + crudo.slice(0, 120)); }
+  if (!j.access_token) throw new Error("Google no dio acceso: " + (j.error_description || j.error || r.status));
+  _tok = { t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return _tok.t;
+}
+
+async function fsFetch(ruta, tk, init) {
+  const r = await fetch(ruta.indexOf("http") === 0 ? ruta : FS + ruta, Object.assign({}, init || {}, {
+    headers: Object.assign({ Authorization: "Bearer " + tk, "Content-Type": "application/json" }, (init && init.headers) || {}),
+  }));
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("Firestore " + r.status + ": " + (await r.text()).slice(0, 200));
+  return r.status === 204 ? {} : r.json();
+}
+
+function docAAparato(d) {
+  const f = desdeFS({ mapValue: { fields: d.fields || {} } });
+  if (!f.endpoint || !f.keys || !f.keys.p256dh || !f.keys.auth) return null;
+  const partes = d.name.split("/documents/")[1].split("/");   // jarvis/UID/aparatos/ID
+  return { uid: partes[1], id: partes[3], zona: f.zona, sub: { endpoint: f.endpoint, keys: f.keys } };
+}
+
+async function todosLosAparatos(tk) {
+  const res = await fsFetch(":runQuery", tk, {
+    method: "POST",
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: "aparatos", allDescendants: true }] } }),
+  });
+  const out = {};
+  (res || []).forEach((x) => {
+    if (!x.document) return;
+    const ap = docAAparato(x.document);
+    if (!ap) return;
+    (out[ap.uid] = out[ap.uid] || []).push(ap);
+  });
+  return out;
+}
+
+async function leerMarcas(uid, tk) {
+  const mask = encodeURIComponent("datos.`martin:notif`");
+  const d = await fsFetch("/jarvis/" + uid + "?mask.fieldPaths=" + mask, tk);
+  if (!d || !d.fields) return null;
+  const datos = desdeFS({ mapValue: { fields: d.fields } }).datos || {};
+  const e = datos["martin:notif"];
+  if (!e || e.borrado || typeof e.v !== "string") return null;
+  try { return JSON.parse(e.v); } catch (_) { return null; }
+}
+
+async function leerEstado(uid, tk) {
+  const d = await fsFetch("/jarvis/" + uid + "/cerebro/estado", tk);
+  return d && d.fields ? desdeFS({ mapValue: { fields: d.fields } }) : {};
+}
+async function guardarEstado(uid, obj, tk) {
+  const campos = aFS(obj).mapValue.fields;
+  const mask = Object.keys(campos).map((k) => "updateMask.fieldPaths=" + k).join("&");
+  return fsFetch("/jarvis/" + uid + "/cerebro/estado?" + mask, tk, { method: "PATCH", body: JSON.stringify({ fields: campos }) });
+}
+async function borrarAparato(uid, id, tk) {
+  return fsFetch("/jarvis/" + uid + "/aparatos/" + encodeURIComponent(id), tk, { method: "DELETE" });
+}
+
+function desdeFS(v) {
+  if (!v) return null;
+  if ("stringValue" in v) return v.stringValue;
+  if ("integerValue" in v) return +v.integerValue;
+  if ("doubleValue" in v) return +v.doubleValue;
+  if ("booleanValue" in v) return v.booleanValue;
+  if ("nullValue" in v) return null;
+  if ("timestampValue" in v) return Date.parse(v.timestampValue);
+  if ("arrayValue" in v) return (v.arrayValue.values || []).map(desdeFS);
+  if ("mapValue" in v) {
+    const o = {}, f = v.mapValue.fields || {};
+    Object.keys(f).forEach((k) => { o[k] = desdeFS(f[k]); });
+    return o;
+  }
+  return null;
+}
+function aFS(x) {
+  if (x === null || x === undefined) return { nullValue: null };
+  if (typeof x === "string") return { stringValue: x };
+  if (typeof x === "boolean") return { booleanValue: x };
+  if (typeof x === "number") return Number.isInteger(x) ? { integerValue: String(x) } : { doubleValue: x };
+  if (Array.isArray(x)) return { arrayValue: { values: x.map(aFS) } };
+  const f = {};
+  Object.keys(x).forEach((k) => { f[k] = aFS(x[k]); });
+  return { mapValue: { fields: f } };
+}
+
+// ─── Web Push: cifrado RFC 8291 (aes128gcm) + VAPID RFC 8292 ──────────────
+async function enviarPush(sub, datos, env, op) {
+  try {
+    const cuerpo = await cifrar(sub, bytes(JSON.stringify(datos)));
+    const aud = new URL(sub.endpoint).origin;
+    const r = await fetch(sub.endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: await vapidCabecera(aud, env),
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        TTL: String((op && op.ttl) || 1800),
+        Urgency: "high",
+      },
+      body: cuerpo,
+    });
+    if (r.status === 404 || r.status === 410) return { ok: false, vencida: true, status: r.status };
+    if (r.status >= 200 && r.status < 300) return { ok: true, status: r.status };
+    return { ok: false, status: r.status, detalle: (await r.text()).slice(0, 200) };
+  } catch (e) {
+    return { ok: false, status: 0, detalle: String((e && e.message) || e) };
+  }
+}
+
+async function hkdf(salt, ikm, info, largo) {
+  const k = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, largo * 8));
+}
+
+// `_fijo` sólo existe para las pruebas con el vector oficial del RFC 8291.
+async function cifrar(sub, payload, _fijo) {
+  const uaPub = b64urlDec(sub.keys.p256dh);
+  const auth = b64urlDec(sub.keys.auth);
+  let asPar, asPubRaw;
+  if (_fijo) {
+    asPar = { privateKey: await crypto.subtle.importKey("jwk", _fijo.jwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]) };
+    asPubRaw = _fijo.pub;
+  } else {
+    asPar = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    asPubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", asPar.publicKey));
+  }
+  const uaKey = await crypto.subtle.importKey("raw", uaPub, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const secreto = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, asPar.privateKey, 256));
+  const ikm = await hkdf(auth, secreto, unir(bytes("WebPush: info\0"), uaPub, asPubRaw), 32);
+  const salt = _fijo ? _fijo.salt : crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, bytes("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, bytes("Content-Encoding: nonce\0"), 12);
+  const llave = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const claro = unir(payload, new Uint8Array([2]));           // delimitador del último registro
+  const cifrado = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, llave, claro));
+  const rs = new Uint8Array([0, 0, 16, 0]);                   // 4096
+  return unir(salt, rs, new Uint8Array([asPubRaw.length]), asPubRaw, cifrado);
+}
+
+let _vapid = null;
+async function vapidLlaves(env) {
+  if (_vapid && _vapid.pub === env.VAPID_PUBLIC) return _vapid;
+  const pub = b64urlDec(env.VAPID_PUBLIC);
+  if (pub.length !== 65 || pub[0] !== 4) throw new Error("VAPID_PUBLIC debe ser un punto P-256 sin comprimir (65 bytes)");
+  const jwk = { kty: "EC", crv: "P-256", d: env.VAPID_PRIVATE, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33, 65)), ext: true };
+  const priv = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  _vapid = { pub: env.VAPID_PUBLIC, priv, jwts: {} };
+  return _vapid;
+}
+async function vapidCabecera(aud, env) {
+  const v = await vapidLlaves(env);
+  const ahora = Math.floor(Date.now() / 1000);
+  const c = v.jwts[aud];
+  if (c && c.exp - ahora > 3600) return c.h;
+  const exp = ahora + 12 * 3600;
+  const sinFirma = b64urlTxt(JSON.stringify({ typ: "JWT", alg: "ES256" })) + "." +
+    b64urlTxt(JSON.stringify({ aud, exp, sub: env.VAPID_SUBJECT || "mailto:jarvis@example.com" }));
+  const firma = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, v.priv, bytes(sinFirma));
+  const h = "vapid t=" + sinFirma + "." + b64url(firma) + ", k=" + env.VAPID_PUBLIC;
+  v.jwts[aud] = { h, exp };
+  return h;
+}
+
+// ─── Utilidades de bytes ───────────────────────────────────────────────────
+function bytes(s) { return new TextEncoder().encode(s); }
+function texto(b) { return new TextDecoder().decode(b); }
+function unir() {
+  let n = 0; for (const a of arguments) n += a.length;
+  const out = new Uint8Array(n); let i = 0;
+  for (const a of arguments) { out.set(a, i); i += a.length; }
+  return out;
+}
+function b64url(buf) {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64urlTxt(s) { return b64url(bytes(s)); }
+function b64urlDec(s) {
+  s = String(s).replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function pemABytes(pem) {
+  const b64 = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const bin = atob(b64); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  ESTADO DE UNA CUENTA, ARMADO COMO LO ARMA LA APP (2026-12-15)
+//  La app, al abrir, lee del navegador las claves "martin:*" y con ellas arma
+//  la rutina, los eventos y la lista de objetivos (efecto de carga de <App>).
+//  Esto repite ESOS pasos, en el mismo orden, sobre lo que hay en Firestore,
+//  y después usa las funciones del núcleo (copiadas del dashboard) para
+//  calcular el día y la semana. No hay una segunda lógica de agenda.
+//  Hora: el Worker corre en UTC y las funciones del núcleo usan la hora
+//  "local" del Date, así que se les pasa la hora de Argentina ya corrida
+//  (Argentina no tiene horario de verano).
+// ═══════════════════════════════════════════════════════════════════════════
+/*@@NUCLEO@@*/
+
+const DESFASE_AR_MIN = -180;
+function ahoraArgentina(ms) { return new Date((ms == null ? Date.now() : ms) + DESFASE_AR_MIN * 60000); }
+
+// datos: { "martin:eventos": [...], ... } ya parseados (como leerDatos).
+function armarEstado(datos, opciones) {
+  opciones = opciones || {};
+  const esDueno = !!opciones.esDueno;
+  const ahora = opciones.ahora || ahoraArgentina();
+  const leer = (k, def) => (datos[k] === undefined || datos[k] === null ? def : datos[k]);
+  const N = crearNucleo({ esDueno });
+
+  // loadSyncData(): en la app publicada los *_sync_data.js no existen → defaults
+  // del dueño o vacío para una cuenta nueva.
+  N.poner("RUTINA_LABORAL", esDueno ? N.RUTINA_LABORAL_DEFAULT : []);
+  N.poner("RUTINA_EXTRAS", esDueno ? N.RUTINA_EXTRAS_DEFAULT : {});
+  N.poner("TAREAS_ESPECIFICAS", []);
+
+  const rutOvr = { ...leer("martin:rutina_overrides", {}) };
+  Object.keys(rutOvr).forEach((k) => { if (/__c\d+$/.test(k)) delete rutOvr[k]; });
+  N.poner("RUTINA_OVERRIDES", rutOvr);
+
+  const custom = {};
+  const bc = leer("martin:bloques_custom", {});
+  Object.keys(bc).forEach((d) => { custom[d] = (bc[d] || []).map((b) => (b && !b.origen ? { ...b, origen: "rutina" } : b)); });
+  N.poner("BLOQUES_CUSTOM", custom);
+
+  N.poner("SEMANA_OVERRIDES", { ...leer("martin:semana_overrides", {}) });
+  N.podarSemanaVencida(ahora);
+  N.poner("RUTINA_GENERAL", leer("martin:rutina_general", []));
+
+  const lim = new Date(ahora); lim.setFullYear(lim.getFullYear() - 1);
+  const corte = N.fechaISOde(lim);
+  const eventos = (Array.isArray(leer("martin:eventos", [])) ? leer("martin:eventos", []) : []).filter((e) => e && e.fecha && e.fecha >= corte);
+  N.poner("EVENTOS", eventos);
+
+  const td = leer("martin:todos_dia", {});
+  const lim2 = new Date(ahora); lim2.setDate(lim2.getDate() - 30);
+  const corteTd = N.fechaISOde(lim2);
+  const todos = {};
+  Object.keys(td || {}).forEach((k) => { if (k >= corteTd) todos[k] = td[k]; });
+  N.poner("TODOS_DIA", todos);
+
+  const recs = leer("martin:recurrentes", null);
+  const recurrentes = (Array.isArray(recs) && recs.length) ? recs : (esDueno ? N.RECURRENTES_DEFAULT : []);
+
+  // Taxonomía: la deriva del modelo de "I have a dream" (v3), como la app.
+  const taxGuardada = leer("martin:taxonomia", null);
+  const taxFinal = (Array.isArray(taxGuardada) && taxGuardada.length) ? taxGuardada : (esDueno ? N.TAXONOMIA_DEFAULT : []);
+  const modelo = leer("martin:lp_model_v3", null);
+  const modeloOk = !!(modelo && modelo.version === 3 && Array.isArray(modelo.areas));
+  const taxonomia = (modeloOk && modelo.areas.length) ? N.modeloATaxonomia(modelo) : taxFinal;
+
+  // Lista de objetivos: pasos 3 → 4 del efecto de carga de la app.
+  const completados = leer("martin:completados", {});
+  const asig = leer("martin:asignaciones", {});
+  const man = leer("martin:objetivos_manuales", []);
+  const ovr = leer("martin:objetivos_overrides", {});
+  const ocl = leer("martin:objetivos_ocultos", []);
+  const conTilde = (o) => ({ ...o, completado: !!completados[N.completadoKey(o, ahora)] });
+  let objetivos = (esDueno ? N.OBJETIVOS_DEFAULT : []).map(conTilde);
+  if (man.length) objetivos = objetivos.concat(man.map(conTilde));
+  objetivos = objetivos.filter((o) => ocl.indexOf(String(o.id)) === -1)
+    .map((o) => (ovr[String(o.id)] ? { ...o, ...ovr[String(o.id)] } : o));
+  objetivos = N.materializarRecurrencia(objetivos, ahora);
+  objetivos = objetivos.map((o) => {
+    const a = asig[o.id];
+    if (!a) return o;
+    if (a.quitado) return { ...o, dia: null, hora: null };
+    return { ...o, dia: o.dia || a.dia || null, hora: o.hora || a.hora || null, duracion: o.duracion || a.duracion || null };
+  });
+  const objetivosVista = objetivos.concat(N.recurrentesComoObjetivos(recurrentes, ahora));
+  const vigentes = N.objetivosVigentes(objetivosVista, taxonomia);
+
+  const semKey = N.semanaKeyDe(ahora);
+  const fechasSemana = N.getWeekDates(ahora).map((d) => N.fechaISOde(d));
+
+  // Un día, como Mi día. Si la fecha no es de esta semana sólo entran la
+  // rutina y los eventos: los objetivos con día son de la semana en curso.
+  function dia(fechaISO) {
+    const f = N.fechaDeISO(fechaISO);
+    const dayKey = N.DIAS[f.getDay()].key;
+    const deEstaSemana = fechasSemana.indexOf(fechaISO) !== -1;
+    const lista = deEstaSemana ? vigentes : [];
+    const agenda = N.buildDayAgenda(dayKey, lista, deEstaSemana ? semKey : N.semanaKeyDe(f), fechaISO);
+    return {
+      fecha: fechaISO, dia: dayKey, deEstaSemana,
+      agenda,
+      sinHora: deEstaSemana ? N.pendientesDelDia(dayKey, lista) : [],
+      choques: N.choquesDeAgenda(agenda),
+    };
+  }
+
+  return { N, ahora, esDueno, semKey, fechasSemana, taxonomia, modelo: modeloOk ? modelo : null,
+    objetivos, objetivosVista, vigentes, eventos, recurrentes, dia };
+}

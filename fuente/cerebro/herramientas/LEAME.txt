@@ -1,0 +1,19 @@
+CÓMO SE ARMA EL CEREBRO (desde 2026-12-15)
+
+jarvis-cerebro.js ya NO se edita a mano. Es el resultado de juntar:
+  fuente\cerebro.js        ← lo escrito a mano (avisos, voz, y ahora el conector)
+  nucleo.generado.js       ← funciones COPIADAS AUTOMÁTICAMENTE de dashboard-martin.html
+                             (las que arman Mi día, la Semana y los objetivos)
+
+Así Claude ve la agenda exactamente como la app: no hay una segunda lógica.
+Si cambia el dashboard, se vuelve a generar (lo hace Claude):
+  cd cerebro\herramientas
+  npm install
+  npm run construir
+Después se pega jarvis-cerebro.js en Cloudflare, como siempre.
+
+Prueba hecha el 2026-12-15: misma semana armada por la app real y por el
+cerebro, con datos de ejemplo (rutina, ediciones de la semana, actividades
+propias, eventos, to-do's, objetivos, asignaciones, acoples, ocultos,
+archivados, cortes vencidos), cuenta dueña y cuenta de familiar: IDÉNTICO
+en los 7 días.
