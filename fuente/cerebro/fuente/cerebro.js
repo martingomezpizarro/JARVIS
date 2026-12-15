@@ -38,19 +38,25 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "fase4c-2026-10-03";
+const VERSION = "claude-f2-2026-12-15";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
     try {
+      // Conector de Claude (MCP). La llave va en la dirección (/mcp/<llave>)
+      // o en el encabezado Authorization: Bearer <llave>.
+      if (url.pathname === "/mcp" || url.pathname.indexOf("/mcp/") === 0) return await mcp(req, env, ctx, url);
+      if (url.pathname === "/llaves" && req.method === "GET") return json(await listarLlaves(req, env));
+      if (url.pathname === "/llave" && req.method === "POST") return json(await crearLlave(req, env, url));
+      if (url.pathname === "/llave/revocar" && req.method === "POST") return json(await revocarLlave(req, env));
       if (url.pathname === "/salud") return json(await salud(env));
       if (url.pathname === "/probar" && req.method === "POST") return json(await probar(req, env));
       if (url.pathname === "/voz" && req.method === "POST") return json(await voz(req, env));
       if (url.pathname === "/" || url.pathname === "") {
-        return json({ jarvis: "cerebro", version: VERSION, rutas: ["/salud", "POST /probar", "POST /voz"] });
+        return json({ jarvis: "cerebro", version: VERSION, rutas: ["/salud", "POST /probar", "POST /voz", "POST /mcp/<llave>", "GET /llaves", "POST /llave", "POST /llave/revocar"] });
       }
       return json({ error: "ruta desconocida" }, 404);
     } catch (e) {
@@ -66,7 +72,7 @@ function cors() {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version",
   };
 }
 function json(obj, status) {
@@ -893,3 +899,330 @@ function armarEstado(datos, opciones) {
   return { N, ahora, esDueno, semKey, fechasSemana, taxonomia, modelo: modeloOk ? modelo : null,
     objetivos, objetivosVista, vigentes, eventos, recurrentes, dia };
 }
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CONECTOR DE CLAUDE (MCP) — Fase 2: sólo lectura (2026-12-15)
+// ───────────────────────────────────────────────────────────────────────────
+//  Cada persona habilitada genera una LLAVE desde la app (Cuenta y datos ›
+//  Conectar con Claude). La app llama a POST /llave con su login de Google;
+//  el cerebro la crea y guarda sólo su HUELLA (sha-256) en llaves/{huella}:
+//    { uid, mail, nombre, creada, ultimoUso, revocada }
+//  Esa colección no tiene regla en Firestore: sólo la toca el cerebro con su
+//  credencial de servicio. La llave en sí se muestra una vez y no se guarda.
+//  Claude llama a /mcp/<llave> desde los servidores de Anthropic, así que
+//  funciona con la PC apagada.
+// ═══════════════════════════════════════════════════════════════════════════
+const DUENO_MAIL = "gomezpizarromartin@gmail.com";   // ve los datos de plantilla, como en la app
+const MCP_VERSIONES = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const CLAVES_CUENTA = [
+  "martin:rutina_overrides", "martin:bloques_custom", "martin:semana_overrides", "martin:rutina_general",
+  "martin:eventos", "martin:todos_dia", "martin:recurrentes", "martin:taxonomia", "martin:lp_model_v3",
+  "martin:completados", "martin:asignaciones", "martin:objetivos_manuales", "martin:objetivos_overrides",
+  "martin:objetivos_ocultos", "martin:bloques_hechos",
+];
+
+async function huella(llave) {
+  const h = await crypto.subtle.digest("SHA-256", bytes(String(llave)));
+  return Array.from(new Uint8Array(h)).map((b) => ("0" + b.toString(16)).slice(-2)).join("");
+}
+function llaveNueva() {
+  const b = new Uint8Array(32); crypto.getRandomValues(b);
+  return "jv_" + b64url(b);
+}
+function mailDelToken(idToken) {
+  try { return String(JSON.parse(texto(b64urlDec(idToken.split(".")[1]))).email || "").toLowerCase(); } catch (_) { return ""; }
+}
+
+// ─── Administrar llaves (las llama la app, con el login de la persona) ──────
+async function crearLlave(req, env, url) {
+  const u = await usuario(req);              // Firestore ya validó que es quien dice ser
+  let body = {}; try { body = await req.json(); } catch (_) {}
+  const nombre = String(body.nombre || "Claude").slice(0, 60);
+  const llave = llaveNueva();
+  const id = await huella(llave);
+  const tk = await tokenServicio(env);
+  await fsFetch("/llaves/" + id, tk, { method: "PATCH", body: JSON.stringify({ fields: {
+    uid: aFS(u.uid), mail: aFS(mailDelToken(u.idToken)), nombre: aFS(nombre),
+    creada: aFS(Date.now()), ultimoUso: aFS(0), revocada: aFS(false),
+  } }) });
+  return { ok: true, id: id.slice(0, 12), nombre, llave, direccion: url.origin + "/mcp/" + llave };
+}
+
+async function llavesDe(uid, tk) {
+  const r = await fsFetch(":runQuery", tk, { method: "POST", body: JSON.stringify({ structuredQuery: {
+    from: [{ collectionId: "llaves" }],
+    where: { fieldFilter: { field: { fieldPath: "uid" }, op: "EQUAL", value: { stringValue: uid } } },
+  } }) });
+  return (r || []).filter((x) => x.document).map((x) => {
+    const f = desdeFS({ mapValue: { fields: x.document.fields } });
+    return { id: x.document.name.split("/").pop(), ...f };
+  });
+}
+async function listarLlaves(req, env) {
+  const u = await usuario(req);
+  const tk = await tokenServicio(env);
+  const l = await llavesDe(u.uid, tk);
+  return { ok: true, llaves: l.filter((x) => !x.revocada).sort((a, b) => b.creada - a.creada)
+    .map((x) => ({ id: x.id.slice(0, 12), nombre: x.nombre, creada: x.creada, ultimoUso: x.ultimoUso || 0 })) };
+}
+async function revocarLlave(req, env) {
+  const u = await usuario(req);
+  let body = {}; try { body = await req.json(); } catch (_) {}
+  const corto = String(body.id || "");
+  if (corto.length < 8) throw falla("Falta qué llave revocar", 400);
+  const tk = await tokenServicio(env);
+  const l = (await llavesDe(u.uid, tk)).find((x) => x.id.indexOf(corto) === 0);   // sólo las propias
+  if (!l) throw falla("Esa llave no existe o no es suya", 404);
+  await fsFetch("/llaves/" + l.id + "?updateMask.fieldPaths=revocada", tk, { method: "PATCH", body: JSON.stringify({ fields: { revocada: aFS(true) } }) });
+  return { ok: true };
+}
+
+// ─── Quién llama al conector ────────────────────────────────────────────────
+async function cuentaDeLlave(env, llave) {
+  if (!/^jv_[A-Za-z0-9_-]{30,}$/.test(String(llave || ""))) return null;
+  const tk = await tokenServicio(env);
+  const id = await huella(llave);
+  const d = await fsFetch("/llaves/" + id, tk);
+  if (!d || !d.fields) return null;
+  const f = desdeFS({ mapValue: { fields: d.fields } });
+  if (f.revocada || !f.uid) return null;
+  return { id, uid: f.uid, mail: f.mail || "", ultimoUso: f.ultimoUso || 0, tk };
+}
+async function marcarUso(c) {
+  if (Date.now() - (c.ultimoUso || 0) < 10 * 60000) return;   // a lo sumo cada 10 minutos
+  await fsFetch("/llaves/" + c.id + "?updateMask.fieldPaths=ultimoUso", c.tk, { method: "PATCH", body: JSON.stringify({ fields: { ultimoUso: aFS(Date.now()) } }) });
+}
+// Se puede reemplazar en las pruebas.
+let cargarDatosCuenta = async (c) => leerDatos(c.uid, c.tk, CLAVES_CUENTA);
+
+// ─── Protocolo MCP (HTTP "streamable", respuestas JSON sin stream) ─────────
+async function mcp(req, env, ctx, url) {
+  if (req.method === "GET") return new Response("Este conector no abre un canal de eventos.", { status: 405, headers: Object.assign({ Allow: "POST" }, cors()) });
+  if (req.method === "DELETE") return new Response(null, { status: 204, headers: cors() });
+  if (req.method !== "POST") return json({ error: "método no permitido" }, 405);
+  const enRuta = url.pathname.slice(5);                      // lo que sigue a "/mcp/"
+  const enCabecera = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const c = await cuentaDeLlave(env, enRuta || enCabecera);
+  if (!c) return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Llave de Jarvis inválida o revocada. Genere una nueva en la app: Cuenta y datos › Conectar con Claude." } }, 401);
+  if (ctx && ctx.waitUntil) ctx.waitUntil(marcarUso(c).catch(() => {}));
+
+  let msg; try { msg = await req.json(); } catch (_) { return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON ilegible" } }, 400); }
+  const lote = Array.isArray(msg) ? msg : [msg];
+  const out = [];
+  for (const m of lote) { const r = await atenderMcp(m, c); if (r) out.push(r); }
+  if (!out.length) return new Response(null, { status: 202, headers: cors() });
+  return json(Array.isArray(msg) ? out : out[0]);
+}
+
+const INSTRUCCIONES_MCP =
+  "Jarvis es la agenda personal del usuario: rutina semanal, actividades de la semana, eventos con fecha, " +
+  "objetivos semanales y objetivos de largo plazo (\"I have a dream\"). Las semanas van de domingo a sábado. " +
+  "Las herramientas devuelven lo mismo que muestra la app (Mi día, Semana, Obj. semanales, I have a dream). " +
+  "Hora de Argentina. Por ahora es de sólo lectura: si pide agendar o cambiar algo, dígale que todavía hay que hacerlo en la app.";
+
+async function atenderMcp(m, c) {
+  if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return m && m.id != null ? rpcError(m.id, -32600, "Pedido inválido") : null;
+  const conId = m.id !== undefined && m.id !== null;
+  if (!conId) return null;                                   // notificaciones (initialized, cancelled…)
+  try {
+    if (m.method === "initialize") {
+      const pedida = m.params && m.params.protocolVersion;
+      return rpcOk(m.id, {
+        protocolVersion: MCP_VERSIONES.indexOf(pedida) !== -1 ? pedida : MCP_VERSIONES[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "jarvis", title: "Jarvis", version: VERSION },
+        instructions: INSTRUCCIONES_MCP,
+      });
+    }
+    if (m.method === "ping") return rpcOk(m.id, {});
+    if (m.method === "tools/list") return rpcOk(m.id, { tools: HERRAMIENTAS.map((h) => ({ name: h.name, title: h.title, description: h.description, inputSchema: h.inputSchema, annotations: h.annotations })) });
+    if (m.method === "tools/call") {
+      const p = m.params || {};
+      const h = HERRAMIENTAS.find((x) => x.name === p.name);
+      if (!h) return rpcError(m.id, -32602, "Herramienta desconocida: " + p.name);
+      try {
+        const datos = await cargarDatosCuenta(c);
+        const E = armarEstado(datos, { esDueno: c.mail === DUENO_MAIL });
+        const txt = h.run(E, p.arguments || {}, datos);
+        return rpcOk(m.id, { content: [{ type: "text", text: txt }] });
+      } catch (e) {
+        return rpcOk(m.id, { isError: true, content: [{ type: "text", text: "No pude leer Jarvis: " + ((e && e.message) || e) }] });
+      }
+    }
+    if (m.method === "resources/list") return rpcOk(m.id, { resources: [] });
+    if (m.method === "prompts/list") return rpcOk(m.id, { prompts: [] });
+    return rpcError(m.id, -32601, "Método no soportado: " + m.method);
+  } catch (e) {
+    return rpcError(m.id, -32603, String((e && e.message) || e));
+  }
+}
+function rpcOk(id, result) { return { jsonrpc: "2.0", id, result }; }
+function rpcError(id, code, message) { return { jsonrpc: "2.0", id, error: { code, message } }; }
+
+// ─── Herramientas ──────────────────────────────────────────────────────────
+const SOLO_LECTURA = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const DIA_LARGO = { Sunday: "domingo", Monday: "lunes", Tuesday: "martes", Wednesday: "miércoles", Thursday: "jueves", Friday: "viernes", Saturday: "sábado" };
+const MES_CORTO = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+function fechaDesde(E, x) {
+  const hoy = E.N.fechaISOde(E.ahora);
+  const s = String(x || "hoy").trim().toLowerCase();
+  if (!s || s === "hoy") return hoy;
+  if (s === "mañana" || s === "manana") { const d = new Date(E.ahora); d.setDate(d.getDate() + 1); return E.N.fechaISOde(d); }
+  if (s === "ayer") { const d = new Date(E.ahora); d.setDate(d.getDate() - 1); return E.N.fechaISOde(d); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  throw new Error("Fecha no entendida: use \"hoy\", \"mañana\" o AAAA-MM-DD");
+}
+function sumarDias(E, iso, n) { const d = E.N.fechaDeISO(iso); d.setDate(d.getDate() + n); return E.N.fechaISOde(d); }
+function nombreFecha(E, iso) {
+  const d = E.N.fechaDeISO(iso), hoy = E.N.fechaISOde(E.ahora);
+  const base = DIA_LARGO[E.N.DIAS[d.getDay()].key] + " " + d.getDate() + " " + MES_CORTO[d.getMonth()];
+  if (iso === hoy) return base + " (hoy)";
+  if (iso === sumarDias(E, hoy, 1)) return base + " (mañana)";
+  return base;
+}
+function finDe(E, b) { return E.N.minutesToTime(E.N.timeToMinutes(b.hora) + (b.duracion || 30)); }
+function ruta(x) { return [x.categoria || x.area, x.seccion, x.subseccion].filter(Boolean).join(" › "); }
+const TIPO = { general: "rutina", bloque: "rutina", especificas: "rutina", custom: "actividad", objetivo: "objetivo", evento: "evento" };
+
+function textoDia(E, iso, hechos) {
+  const D = E.dia(iso);
+  const semHecho = E.N.weekKeyOf(E.N.fechaDeISO(iso));
+  const L = [nombreFecha(E, iso) + ":"];
+  if (!D.agenda.length && !D.sinHora.length) L.push("  (nada agendado)");
+  D.agenda.forEach((b) => {
+    let t = "  " + b.hora + "–" + finDe(E, b) + " " + b.titulo;
+    const r = ruta(b); if (r && r !== b.titulo) t += " · " + r;
+    const etiquetas = [TIPO[b.tipo] || b.tipo];
+    if (b.tipo === "custom" && b.origenSemana) etiquetas[0] = "actividad de esta semana";
+    if (b.acopladoDe) etiquetas.push("en la franja de " + b.acopladoDe);
+    if (b.corridaPor) etiquetas.push("corrida por " + b.corridaPor.join(", "));
+    if (hechos[semHecho + "::" + D.dia + "::" + b.id]) etiquetas.push("✓ hecho");
+    t += " [" + etiquetas.join("; ") + "]";
+    const subs = (b.subtareas || []).filter((x) => x && x.titulo);
+    if (subs.length) t += "\n      " + subs.map((x) => (x.hecha ? "☑ " : "☐ ") + x.titulo).join(" · ");
+    L.push(t);
+  });
+  if (D.sinHora.length) L.push("  Sin hora: " + D.sinHora.map((o) => o.tarea || o.subseccion || o.seccion).join("; "));
+  (D.agenda.desplazados || []).filter((x) => x.estado === "tapada").forEach((x) => L.push("  (" + x.titulo + " de la rutina queda tapada por " + x.por.join(", ") + ")"));
+  D.choques.forEach((ch) => L.push("  ⚠ " + ch.a.titulo + " y " + ch.b.titulo + " se pisan " + ch.min + " min"));
+  return L.join("\n");
+}
+
+const HERRAMIENTAS = [
+  {
+    name: "ver_agenda", title: "Ver la agenda",
+    description: "Agenda de uno o varios días tal como la muestra Mi día: rutina, actividades, objetivos con hora, eventos, to-do's, lo hecho, lo que quedó sin hora y los cruces de horario. Úsela para \"¿qué tengo hoy/mañana/el jueves?\" o \"¿qué me queda?\".",
+    inputSchema: { type: "object", properties: {
+      desde: { type: "string", description: "\"hoy\" (por defecto), \"mañana\" o una fecha AAAA-MM-DD" },
+      dias: { type: "integer", minimum: 1, maximum: 14, description: "Cuántos días mostrar desde esa fecha (1 por defecto)" },
+    } },
+    annotations: SOLO_LECTURA,
+    run(E, a, datos) {
+      const desde = fechaDesde(E, a.desde);
+      const n = Math.max(1, Math.min(14, parseInt(a.dias, 10) || 1));
+      const hechos = datos["martin:bloques_hechos"] || {};
+      const out = [];
+      for (let i = 0; i < n; i++) out.push(textoDia(E, sumarDias(E, desde, i), hechos));
+      const ahora = "Ahora: " + nombreFecha(E, E.N.fechaISOde(E.ahora)) + ", " + E.N.minutesToTime(E.ahora.getHours() * 60 + E.ahora.getMinutes()) + ".";
+      const nota = out.some((x, i) => !E.fechasSemana.includes(sumarDias(E, desde, i))) ? "\n(Fuera de esta semana sólo se ven la rutina y los eventos: los objetivos semanales son de la semana en curso.)" : "";
+      return ahora + "\n\n" + out.join("\n\n") + nota;
+    },
+  },
+  {
+    name: "ver_objetivos_semana", title: "Ver los objetivos de la semana",
+    description: "Objetivos semanales vigentes (como la pestaña Obj. semanales), agrupados por área › sección, con su día y hora si los tienen, prioridad, subtareas y si ya están cumplidos. Incluye las tareas recurrentes de esta semana.",
+    inputSchema: { type: "object", properties: {
+      incluir_cumplidos: { type: "boolean", description: "También los ya cumplidos (por defecto no)" },
+    } },
+    annotations: SOLO_LECTURA,
+    run(E, a) {
+      const lista = E.vigentes.filter((o) => a.incluir_cumplidos || !o.completado);
+      if (!lista.length) return "No hay objetivos " + (a.incluir_cumplidos ? "" : "pendientes ") + "esta semana.";
+      const grupos = {};
+      lista.forEach((o) => { const k = [o.categoria || "Sin área", o.seccion].filter(Boolean).join(" › "); (grupos[k] = grupos[k] || []).push(o); });
+      const L = ["Semana del " + nombreFecha(E, E.fechasSemana[0]) + " al " + nombreFecha(E, E.fechasSemana[6]) + ". " + lista.length + " objetivo(s)."];
+      Object.keys(grupos).sort().forEach((k) => {
+        L.push("\n" + k + ":");
+        grupos[k].forEach((o) => {
+          let t = "  " + (o.completado ? "☑ " : "☐ ") + (o.tarea || o.subseccion || o.seccion);
+          if (o.subseccion && o.tarea) t += " (" + o.subseccion + ")";
+          const ac = E.N.acoplesDe(o);
+          if (ac.length) t += " — en la franja de " + ac.map((x) => DIA_LARGO[x.dia] + " " + (x.titulo || "")).join(", ");
+          else if (o.dia) t += " — " + DIA_LARGO[o.dia] + (o.hora ? " " + o.hora : " (sin hora)");
+          else t += " — sin día";
+          if (o.prioridad) t += " · " + o.prioridad;
+          if (o.esRecurrente) t += " · recurrente";
+          const subs = (o.subtareas || []).filter((x) => x && x.titulo);
+          if (subs.length) t += "\n      " + subs.map((x) => (x.hecha ? "☑ " : "☐ ") + x.titulo).join(" · ");
+          L.push(t);
+        });
+      });
+      return L.join("\n");
+    },
+  },
+  {
+    name: "ver_suenos", title: "Ver I have a dream",
+    description: "Objetivos de largo plazo (pestaña \"I have a dream\"), por área › sección › subsección, con fecha objetivo, avance e hitos.",
+    inputSchema: { type: "object", properties: {
+      area: { type: "string", description: "Mostrar sólo esta área (opcional)" },
+      incluir_cumplidos: { type: "boolean", description: "También los ya cumplidos (por defecto no)" },
+    } },
+    annotations: SOLO_LECTURA,
+    run(E, a) {
+      const m = E.modelo;
+      if (!m || !(m.objetivos || []).length) return "Todavía no hay objetivos de largo plazo cargados.";
+      const ord = (xs) => (xs || []).slice().sort((x, y) => (x.orden || 0) - (y.orden || 0));
+      const filtroArea = String(a.area || "").trim().toLowerCase();
+      const fecha = (f) => { if (!f) return ""; const d = E.N.fechaDeISO(String(f).slice(0, 10)); return d.getDate() + " " + MES_CORTO[d.getMonth()] + " " + d.getFullYear(); };
+      const lineaObj = (o, sang) => {
+        let t = sang + (o.completado ? "☑ " : "☐ ") + o.titulo;
+        if (o.fecha_objetivo) t += " — para el " + fecha(o.fecha_objetivo);
+        if (o.meta != null && o.meta !== "") t += " · " + (o.valor || 0) + "/" + o.meta + (o.unidad ? " " + o.unidad : "");
+        if (o.importancia && o.importancia !== "media") t += " · importancia " + o.importancia;
+        const hs = o.hitos || [];
+        if (hs.length) t += "\n" + hs.map((h) => sang + "    " + (h.completado ? "☑ " : "☐ ") + h.titulo + (h.fecha_objetivo ? " (" + fecha(h.fecha_objetivo) + ")" : "")).join("\n");
+        return t;
+      };
+      const objsDe = (tipo, id) => ord(m.objetivos.filter((o) => o.padreTipo === tipo && o.padreId === id && (a.incluir_cumplidos || !o.completado)));
+      const L = [];
+      ord(m.areas).forEach((ar) => {
+        if (filtroArea && String(ar.nombre).toLowerCase() !== filtroArea) return;
+        const bloque = [];
+        objsDe("area", ar.id).forEach((o) => bloque.push(lineaObj(o, "  ")));
+        ord(m.secciones.filter((s) => s.areaId === ar.id)).forEach((s) => {
+          const sub = [];
+          objsDe("seccion", s.id).forEach((o) => sub.push(lineaObj(o, "    ")));
+          ord(m.subsecciones.filter((x) => x.seccionId === s.id)).forEach((ss) => {
+            const os = objsDe("subseccion", ss.id);
+            if (os.length) { sub.push("    " + ss.nombre + ":"); os.forEach((o) => sub.push(lineaObj(o, "      "))); }
+          });
+          if (sub.length) { bloque.push("  " + s.nombre + ":"); bloque.push(...sub); }
+        });
+        if (bloque.length) { L.push(ar.nombre + ":"); L.push(...bloque); }
+      });
+      const huerf = m.objetivos.filter((o) => !o.padreId && (a.incluir_cumplidos || !o.completado));
+      if (huerf.length && !filtroArea) { L.push("Sin área:"); huerf.forEach((o) => L.push(lineaObj(o, "  "))); }
+      return L.length ? L.join("\n") : (filtroArea ? "No encontré el área \"" + a.area + "\" o no tiene objetivos pendientes." : "No hay objetivos pendientes.");
+    },
+  },
+  {
+    name: "ver_eventos", title: "Ver próximos eventos",
+    description: "Eventos con fecha (turnos, reuniones, rendidas…) de los próximos días, aunque sean de otras semanas o meses.",
+    inputSchema: { type: "object", properties: {
+      desde: { type: "string", description: "\"hoy\" (por defecto) o AAAA-MM-DD" },
+      dias: { type: "integer", minimum: 1, maximum: 366, description: "Cuántos días hacia adelante (30 por defecto)" },
+    } },
+    annotations: SOLO_LECTURA,
+    run(E, a) {
+      const desde = fechaDesde(E, a.desde);
+      const hasta = sumarDias(E, desde, Math.max(1, Math.min(366, parseInt(a.dias, 10) || 30)) - 1);
+      const evs = E.eventos.filter((e) => e.fecha >= desde && e.fecha <= hasta)
+        .sort((x, y) => (x.fecha + (x.hora || "")).localeCompare(y.fecha + (y.hora || "")));
+      if (!evs.length) return "No hay eventos entre el " + nombreFecha(E, desde) + " y el " + nombreFecha(E, hasta) + ".";
+      return evs.map((e) => "• " + nombreFecha(E, e.fecha) + (e.hora ? " " + e.hora + "–" + E.N.minutesToTime(E.N.timeToMinutes(e.hora) + (e.duracion || 60)) : " (todo el día)") +
+        " " + (e.titulo || e.tarea || "Evento") + (ruta(e) ? " · " + ruta(e) : "") + (e.hecho ? " [✓ hecho]" : "") + (e.descripcion ? "\n    " + e.descripcion : "")).join("\n");
+    },
+  },
+];

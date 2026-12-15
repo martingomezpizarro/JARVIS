@@ -13432,6 +13432,122 @@ function NubeControl() {
 // La lógica vive en window.JarvisGCal (bloque <script> de arriba). Acá sólo se
 // muestra el estado, los botones y un adelanto de lo que viene.
 // ============================================================================
+// ── Conectar con Claude (2026-12-15) ─────────────────────────────────────────
+// Genera una LLAVE personal en el cerebro (POST /llave con el login de Google).
+// La dirección /mcp/<llave> se pega en Claude › Configuración › Conectores ›
+// Agregar conector personalizado. El cerebro guarda sólo la huella de la llave:
+// la dirección completa se ve UNA vez, acá. Revocar la deja inservible al instante.
+function ConectarClaudeCard() {
+  const [llaves, setLlaves] = useState(null);     // null = sin leer todavía
+  const [nueva, setNueva] = useState(null);        // { direccion, nombre } recién creada
+  const [ocupado, setOcupado] = useState(false);
+  const [error, setError] = useState("");
+  const [copiado, setCopiado] = useState(false);
+  const cerebro = () => (window.JarvisPush && window.JarvisPush.cerebro ? window.JarvisPush.cerebro() : "");
+  const usuario = () => (window.firebase && firebase.auth && firebase.auth().currentUser) || null;
+
+  async function llamar(ruta, metodo, cuerpo) {
+    const u = usuario();
+    if (!u) throw new Error("Para conectar con Claude tiene que estar conectada la nube ☁️.");
+    const t = await u.getIdToken();
+    const r = await fetch(cerebro() + ruta, {
+      method: metodo,
+      headers: Object.assign({ Authorization: "Bearer " + t }, cuerpo ? { "Content-Type": "application/json" } : {}),
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    const j = await r.json().catch(() => ({ error: "El cerebro respondió " + r.status }));
+    if (!r.ok) throw new Error(j.error || ("El cerebro respondió " + r.status));
+    return j;
+  }
+  async function leer() {
+    try { setError(""); const j = await llamar("/llaves", "GET"); setLlaves(j.llaves || []); }
+    catch (e) { setError(e.message); setLlaves([]); }
+  }
+  useEffect(() => { if (usuario()) leer(); else setLlaves([]); }, []);
+
+  async function generar() {
+    const nombre = (window.prompt("¿Dónde la va a usar? (así la reconoce después para revocarla)", "Claude") || "").trim();
+    if (!nombre) return;
+    setOcupado(true); setError(""); setCopiado(false);
+    try { const j = await llamar("/llave", "POST", { nombre }); setNueva({ direccion: j.direccion, nombre: j.nombre }); await leer(); }
+    catch (e) { setError(e.message); }
+    setOcupado(false);
+  }
+  async function revocar(l) {
+    if (!window.confirm("¿Revocar “" + l.nombre + "”? Claude deja de poder entrar a su Jarvis con esa conexión.")) return;
+    setOcupado(true); setError("");
+    try { await llamar("/llave/revocar", "POST", { id: l.id }); await leer(); }
+    catch (e) { setError(e.message); }
+    setOcupado(false);
+  }
+  function copiar() {
+    if (!nueva) return;
+    try { navigator.clipboard.writeText(nueva.direccion).then(() => setCopiado(true), () => {}); } catch (_) {}
+  }
+  const fecha = (ms) => (ms ? new Date(ms).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "nunca");
+  const btnPrincipal = "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 bg-[#C9A227] text-neutral-950 hover:brightness-105";
+  const btnSecundario = "flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors disabled:opacity-50 border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900";
+  const hay = (llaves || []).length > 0;
+
+  return (
+    <div style={{ background: "var(--card)", border: "0.5px solid var(--border)", borderRadius: 20, padding: 20 }}>
+      <div className="flex items-center justify-between gap-2 flex-wrap" style={{ marginBottom: 4 }}>
+        <div className="flex items-center gap-2" style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>
+          <Sparkles size={15} /> Conectar con Claude
+        </div>
+        {hay ? (
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-400 border border-green-300 dark:border-green-800">
+            {llaves.length === 1 ? "1 conexión" : llaves.length + " conexiones"}
+          </span>
+        ) : (
+          <span className="text-[11px] px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500">Sin conectar</span>
+        )}
+      </div>
+      <p style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 }}>
+        Con esta conexión, Claude (en el chat o en el modo voz, en el celular o la compu, aunque la PC esté apagada) puede ver tu agenda,
+        tus objetivos de la semana, “I have a dream” y tus próximos eventos. Por ahora sólo <b>mira</b>: no cambia nada.
+      </p>
+
+      {nueva && (
+        <div className="mb-3 text-[12px] px-3 py-3 rounded-lg border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950/20 space-y-2">
+          <div className="font-semibold text-green-800 dark:text-green-300">Conexión “{nueva.nombre}” lista. Esta dirección se muestra una sola vez:</div>
+          <div className="font-mono break-all select-all px-2 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800" style={{ fontSize: 11 }}>{nueva.direccion}</div>
+          <button onClick={copiar} className={btnSecundario}>{copiado ? <Check size={14} /> : <Copy size={14} />} {copiado ? "Copiada" : "Copiar dirección"}</button>
+          <ol className="list-decimal pl-5 space-y-0.5 text-neutral-700 dark:text-neutral-300">
+            <li>En Claude (claude.ai o la app de escritorio): <b>Configuración › Conectores › Agregar conector personalizado</b>.</li>
+            <li>Nombre: <b>Jarvis</b>. Dirección: pegue la de arriba. <b>Agregar</b>.</li>
+            <li>En una conversación, active “Jarvis” desde el botón <b>+</b> › Conectores y pregúntele “¿qué tengo hoy?”.</li>
+          </ol>
+          <div className="text-neutral-500">Es como una contraseña: no la comparta. Si se le escapa, revóquela abajo y genere otra.</div>
+        </div>
+      )}
+
+      <button onClick={generar} disabled={ocupado || !usuario()} className={btnPrincipal}>
+        <Sparkles size={15} /> {ocupado ? "Un momento…" : hay ? "Generar otra conexión" : "Generar conexión"}
+      </button>
+      {!usuario() && <p className="text-[11.5px] text-neutral-500 mt-2">Hace falta haber entrado a Jarvis con tu cuenta de Google y tener la nube conectada.</p>}
+
+      {hay && (
+        <div className="mt-3 space-y-1.5">
+          {llaves.map((l) => (
+            <div key={l.id} className="flex items-center justify-between gap-2 text-[12px] px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-800">
+              <div>
+                <div className="font-semibold">{l.nombre}</div>
+                <div className="text-neutral-500">Creada {fecha(l.creada)} · último uso {fecha(l.ultimoUso)}</div>
+              </div>
+              <button onClick={() => revocar(l)} disabled={ocupado} className={btnSecundario}><Trash2 size={13} /> Revocar</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <div className="mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300">{error}</div>
+      )}
+    </div>
+  );
+}
+
 function GoogleCalendarCard() {
   const api = window.JarvisGCal;
   const [st, setSt] = useState(() => (api ? api.estado() : null));
@@ -17510,12 +17626,15 @@ function App() {
             <div>
               <h2 className="font-serif text-4xl font-extrabold tracking-tight">Cuenta y datos</h2>
               <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                Tus conexiones (Google Calendar) y el estado de tu cuenta en la nube.
+                Tus conexiones (Google Calendar, Claude) y el estado de tu cuenta en la nube.
               </p>
             </div>
 
             {/* Conexión con Google Calendar */}
             <GoogleCalendarCard />
+
+            {/* Conexión con Claude: el conector de Jarvis (2026-12-15) */}
+            <ConectarClaudeCard />
 
             {/* Estado y reparación de la cuenta en la nube */}
             <div style={{ background: "var(--card)", border: "0.5px solid var(--border-strong)", borderRadius: 20, padding: 20 }}>
