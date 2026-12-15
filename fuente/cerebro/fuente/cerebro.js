@@ -38,7 +38,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f2-2026-12-15";
+const VERSION = "claude-f3-2026-12-15";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -994,7 +994,44 @@ async function marcarUso(c) {
   await fsFetch("/llaves/" + c.id + "?updateMask.fieldPaths=ultimoUso", c.tk, { method: "PATCH", body: JSON.stringify({ fields: { ultimoUso: aFS(Date.now()) } }) });
 }
 // Se puede reemplazar en las pruebas.
-let cargarDatosCuenta = async (c) => leerDatos(c.uid, c.tk, CLAVES_CUENTA);
+let cargarDatosCuenta = async (c) => {
+  const mask = CLAVES_CUENTA.map((k) => "mask.fieldPaths=" + encodeURIComponent("datos.`" + k + "`")).join("&");
+  const d = await fsFetch("/jarvis/" + c.uid + "?" + mask, c.tk);
+  const out = {};
+  const datos = d && d.fields ? (desdeFS({ mapValue: { fields: d.fields } }).datos || {}) : {};
+  CLAVES_CUENTA.forEach((k) => {
+    const e = datos[k];
+    if (!e || e.borrado || typeof e.v !== "string") return;
+    try { out[k] = JSON.parse(e.v); } catch (_) {}
+  });
+  Object.defineProperty(out, "__updateTime", { value: d ? d.updateTime : null, enumerable: false });
+  Object.defineProperty(out, "__existe", { value: !!d, enumerable: false });
+  return out;
+};
+// Escribe varias claves "martin:*" con el MISMO formato que la app ({v, t}),
+// en un solo commit con el registro del cambio. Si alguien escribió el
+// documento en el medio (otro aparato), Firestore lo rechaza y se reintenta.
+let escribirCuenta = async (c, datos, cambios, registro) => {
+  const t = Date.now();
+  const doc = "projects/" + PROYECTO + "/databases/(default)/documents/jarvis/" + c.uid;
+  const campos = {}, rutas = [];
+  Object.keys(cambios).forEach((k) => {
+    campos[k] = cambios[k] === null ? aFS({ borrado: true, t }) : aFS({ v: JSON.stringify(cambios[k]), t });
+    rutas.push("datos.`" + k + "`");
+  });
+  const escritura = { update: { name: doc, fields: { datos: { mapValue: { fields: campos } }, updatedAt: aFS(t), device: aFS("claude") } },
+    updateMask: { fieldPaths: rutas.concat(["updatedAt", "device"]) } };
+  if (datos.__updateTime) escritura.currentDocument = { updateTime: datos.__updateTime };
+  else escritura.currentDocument = { exists: false };
+  const reg = { update: { name: doc + "/registro_claude/" + t.toString(36) + Math.random().toString(36).slice(2, 6), fields: {
+    t: aFS(t), herramienta: aFS(registro.herramienta), resumen: aFS(registro.resumen), deshecho: aFS(false),
+    antes: aFS(Object.fromEntries(Object.keys(cambios).map((k) => [k, datos[k] === undefined ? null : JSON.stringify(datos[k])]))),
+    despues: aFS(Object.fromEntries(Object.keys(cambios).map((k) => [k, cambios[k] === null ? null : JSON.stringify(cambios[k])]))),
+  } } };
+  const escrituras = [escritura];
+  if (!registro.sinRegistro) escrituras.push(reg);
+  await fsFetch(":commit", c.tk, { method: "POST", body: JSON.stringify({ writes: escrituras }) });
+};
 
 // ─── Protocolo MCP (HTTP "streamable", respuestas JSON sin stream) ─────────
 async function mcp(req, env, ctx, url) {
@@ -1019,7 +1056,10 @@ const INSTRUCCIONES_MCP =
   "Jarvis es la agenda personal del usuario: rutina semanal, actividades de la semana, eventos con fecha, " +
   "objetivos semanales y objetivos de largo plazo (\"I have a dream\"). Las semanas van de domingo a sábado. " +
   "Las herramientas devuelven lo mismo que muestra la app (Mi día, Semana, Obj. semanales, I have a dream). " +
-  "Hora de Argentina. Por ahora es de sólo lectura: si pide agendar o cambiar algo, dígale que todavía hay que hacerlo en la app.";
+  "Hora de Argentina. Cada renglón trae su identificador entre corchetes angulares (‹…›): úselo para modificar. " +
+  "Puede agendar eventos (cualquier fecha), crear y modificar objetivos semanales (día, hora, cumplido, archivar), marcar hecho " +
+  "un bloque del día y manejar to-do's. Antes de un cambio grande o ambiguo, confirme con el usuario; después de cambiar, " +
+  "dígale en una frase qué hizo. Si se equivocó o el usuario se arrepiente, use deshacer_ultimo_cambio.";
 
 async function atenderMcp(m, c) {
   if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return m && m.id != null ? rpcError(m.id, -32600, "Pedido inválido") : null;
@@ -1042,12 +1082,21 @@ async function atenderMcp(m, c) {
       const h = HERRAMIENTAS.find((x) => x.name === p.name);
       if (!h) return rpcError(m.id, -32602, "Herramienta desconocida: " + p.name);
       try {
-        const datos = await cargarDatosCuenta(c);
-        const E = armarEstado(datos, { esDueno: c.mail === DUENO_MAIL });
-        const txt = h.run(E, p.arguments || {}, datos);
-        return rpcOk(m.id, { content: [{ type: "text", text: txt }] });
+        for (let intento = 0; ; intento++) {
+          const datos = await cargarDatosCuenta(c);
+          const E = armarEstado(datos, { esDueno: c.mail === DUENO_MAIL });
+          const r = await h.run(E, p.arguments || {}, datos, c);
+          if (typeof r === "string") return rpcOk(m.id, { content: [{ type: "text", text: r }] });
+          // Herramienta que escribe: { cambios, resumen, texto }
+          if (r.cambios && Object.keys(r.cambios).length) {
+            try { await escribirCuenta(c, datos, r.cambios, { herramienta: h.name, resumen: r.resumen || h.name, sinRegistro: r.sinRegistro }); }
+            catch (e) { if (intento < 2 && /FAILED_PRECONDITION|ABORTED|409|400/.test(String(e.message))) continue; throw e; }
+            if (r.despues) await r.despues();
+          }
+          return rpcOk(m.id, { content: [{ type: "text", text: r.texto + (r.cambios && Object.keys(r.cambios).length ? "\n(Ya está en la app; si estaba abierta se actualiza sola.)" : "") }] });
+        }
       } catch (e) {
-        return rpcOk(m.id, { isError: true, content: [{ type: "text", text: "No pude leer Jarvis: " + ((e && e.message) || e) }] });
+        return rpcOk(m.id, { isError: true, content: [{ type: "text", text: (h.annotations && h.annotations.readOnlyHint ? "No pude leer Jarvis: " : "No hice ningún cambio: ") + ((e && e.message) || e) }] });
       }
     }
     if (m.method === "resources/list") return rpcOk(m.id, { resources: [] });
@@ -1099,7 +1148,7 @@ function textoDia(E, iso, hechos) {
     if (b.acopladoDe) etiquetas.push("en la franja de " + b.acopladoDe);
     if (b.corridaPor) etiquetas.push("corrida por " + b.corridaPor.join(", "));
     if (hechos[semHecho + "::" + D.dia + "::" + b.id]) etiquetas.push("✓ hecho");
-    t += " [" + etiquetas.join("; ") + "]";
+    t += " [" + etiquetas.join("; ") + "] ‹" + b.id + "›";
     const subs = (b.subtareas || []).filter((x) => x && x.titulo);
     if (subs.length) t += "\n      " + subs.map((x) => (x.hecha ? "☑ " : "☐ ") + x.titulo).join(" · ");
     L.push(t);
@@ -1154,6 +1203,7 @@ const HERRAMIENTAS = [
           else t += " — sin día";
           if (o.prioridad) t += " · " + o.prioridad;
           if (o.esRecurrente) t += " · recurrente";
+          t += " ‹" + o.id + "›";
           const subs = (o.subtareas || []).filter((x) => x && x.titulo);
           if (subs.length) t += "\n      " + subs.map((x) => (x.hecha ? "☑ " : "☐ ") + x.titulo).join(" · ");
           L.push(t);
@@ -1222,7 +1272,279 @@ const HERRAMIENTAS = [
         .sort((x, y) => (x.fecha + (x.hora || "")).localeCompare(y.fecha + (y.hora || "")));
       if (!evs.length) return "No hay eventos entre el " + nombreFecha(E, desde) + " y el " + nombreFecha(E, hasta) + ".";
       return evs.map((e) => "• " + nombreFecha(E, e.fecha) + (e.hora ? " " + e.hora + "–" + E.N.minutesToTime(E.N.timeToMinutes(e.hora) + (e.duracion || 60)) : " (todo el día)") +
-        " " + (e.titulo || e.tarea || "Evento") + (ruta(e) ? " · " + ruta(e) : "") + (e.hecho ? " [✓ hecho]" : "") + (e.descripcion ? "\n    " + e.descripcion : "")).join("\n");
+        " " + (e.titulo || e.tarea || "Evento") + (ruta(e) ? " · " + ruta(e) : "") + (e.hecho ? " [✓ hecho]" : "") + " ‹" + e.id + "›" + (e.descripcion ? "\n    " + e.descripcion : "")).join("\n");
     },
   },
 ];
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CONECTOR DE CLAUDE — Fase 3: escribir (2026-12-15)
+//  Cada herramienta repite lo que hace la app al tocar el botón equivalente
+//  (agregarEvento, editarEvento, agregarObjetivoSemanal, asignarObjetivo,
+//  setObjetivosPersist, toggleBloqueHecho, todoDiaApi…), sobre las mismas
+//  claves "martin:*". Devuelven { cambios, resumen, texto }; el que escribe
+//  en Firestore es escribirCuenta (con registro para poder deshacer).
+// ═══════════════════════════════════════════════════════════════════════════
+const ESCRIBE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const copia = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const reHora = /^([01]?\d|2[0-3]):[0-5]\d$/;
+function hora2(h) { if (h == null || h === "") return null; const s = String(h).trim(); if (!reHora.test(s)) throw new Error("Hora no entendida: use HH:MM (24 h)"); return s.length === 4 ? "0" + s : s; }
+function durMin(d, def) { if (d == null || d === "") return def; const n = parseInt(d, 10); if (!(n > 0 && n <= 24 * 60)) throw new Error("Duración en minutos inválida"); return n; }
+const DIA_KEY = { domingo: "Sunday", lunes: "Monday", martes: "Tuesday", miercoles: "Wednesday", "miércoles": "Wednesday", jueves: "Thursday", viernes: "Friday", sabado: "Saturday", "sábado": "Saturday" };
+function diaKey(E, x) {
+  const s = String(x || "").trim().toLowerCase();
+  if (!s) return null;
+  if (DIA_KEY[s]) return DIA_KEY[s];
+  if (Object.values(DIA_KEY).indexOf(x) !== -1) return x;
+  const f = fechaDesde(E, s);
+  if (E.fechasSemana.indexOf(f) === -1) throw new Error("Los objetivos semanales son de esta semana (" + E.fechasSemana[0] + " a " + E.fechasSemana[6] + "). Para otra fecha agende un evento.");
+  return E.N.DIAS[E.N.fechaDeISO(f).getDay()].key;
+}
+const sinPrefijo = (id) => String(id || "").trim().replace(/^‹|›$/g, "").replace(/^obj-/, "");
+const esPropio = (o) => !!(o && (o.manual || String(o.id).indexOf("man-") === 0 || String(o.id).indexOf("rec-") === 0));
+function buscarObjetivo(E, id) {
+  const x = sinPrefijo(id);
+  const o = E.objetivosVista.find((y) => String(y.id) === x);
+  if (!o) throw new Error("No encontré el objetivo ‹" + id + "›. Pídalo con ver_objetivos_semana.");
+  return o;
+}
+function textoDe(o) { return o.tarea || o.subseccion || o.seccion || o.titulo || "objetivo"; }
+
+// Cambios de campos de un objetivo por el camino que persiste en la app:
+// propios → su entrada en martin:objetivos_manuales; del sync → diff en
+// martin:objetivos_overrides (sin completado/dia/hora, que tienen su cajón).
+function cambiarCamposObjetivo(datos, cambios, o, campos) {
+  if (esPropio(o)) {
+    const man = cambios["martin:objetivos_manuales"] || copia(datos["martin:objetivos_manuales"] || []);
+    const i = man.findIndex((m) => String(m.id) === String(o.id));
+    if (i === -1) throw new Error("No encontré ese objetivo entre los propios");
+    man[i] = Object.assign({}, man[i], campos);
+    cambios["martin:objetivos_manuales"] = man;
+  } else {
+    const ovr = cambios["martin:objetivos_overrides"] || copia(datos["martin:objetivos_overrides"] || {});
+    const sin = Object.assign({}, campos); delete sin.completado; delete sin.dia; delete sin.hora;
+    if (Object.keys(sin).length) { ovr[String(o.id)] = Object.assign({}, ovr[String(o.id)] || {}, sin); cambios["martin:objetivos_overrides"] = ovr; }
+  }
+}
+
+HERRAMIENTAS.push(
+  {
+    name: "agendar_evento", title: "Agendar un evento",
+    description: "Agenda algo que pasa UNA vez en una fecha (turno, reunión, llamada, entrega, salida). Sirve para cualquier fecha, también de otras semanas. En Mi día y Semana manda sobre la rutina en esa franja. Use el área de la taxonomía del usuario si la sabe (ver_objetivos_semana / ver_suenos).",
+    inputSchema: { type: "object", required: ["titulo", "fecha"], properties: {
+      titulo: { type: "string" }, fecha: { type: "string", description: "\"hoy\", \"mañana\" o AAAA-MM-DD" },
+      hora: { type: "string", description: "HH:MM en 24 h. Sin hora = todo el día" }, duracion: { type: "integer", description: "Minutos (60 por defecto)" },
+      area: { type: "string", description: "Área (ej. Laburo, Estudiante, Personal)" }, seccion: { type: "string" }, subseccion: { type: "string" },
+      descripcion: { type: "string" },
+    } },
+    annotations: ESCRIBE,
+    run(E, a, datos) {
+      if (!String(a.titulo || "").trim()) throw new Error("Falta el título");
+      const ev = { categoria: a.area || "Personal", seccion: a.seccion || "", subseccion: a.subseccion || "", titulo: String(a.titulo).trim(), tarea: String(a.titulo).trim(),
+        descripcion: a.descripcion || "", fecha: fechaDesde(E, a.fecha), hora: hora2(a.hora), duracion: durMin(a.duracion, 60), id: "evt-" + Date.now(), hecho: false };
+      const evs = copia(datos["martin:eventos"] || []); evs.push(ev);
+      const d = E.dia(ev.fecha);
+      const choca = ev.hora ? d.agenda.filter((b) => { const i = E.N.timeToMinutes(b.hora), f = i + (b.duracion || 30), x = E.N.timeToMinutes(ev.hora); return x < f && x + ev.duracion > i; }) : [];
+      return { cambios: { "martin:eventos": evs }, resumen: "Evento: " + ev.titulo + " " + ev.fecha + (ev.hora ? " " + ev.hora : ""),
+        texto: "Agendado ‹" + ev.id + "›: " + ev.titulo + ", " + nombreFecha(E, ev.fecha) + (ev.hora ? " " + ev.hora + "–" + E.N.minutesToTime(E.N.timeToMinutes(ev.hora) + ev.duracion) : " (todo el día)") + "." +
+          (choca.length ? " Se cruza con: " + choca.map((b) => b.hora + " " + b.titulo).join(", ") + " (no muevo nada: queda avisado en la app)." : "") };
+    },
+  },
+  {
+    name: "modificar_evento", title: "Modificar un evento",
+    description: "Cambia un evento ya agendado (título, fecha, hora, duración, descripción), lo marca hecho o lo elimina. El id ‹evt-…› sale de ver_agenda o ver_eventos.",
+    inputSchema: { type: "object", required: ["id"], properties: {
+      id: { type: "string" }, titulo: { type: "string" }, fecha: { type: "string" }, hora: { type: "string", description: "HH:MM, o \"\" para todo el día" },
+      duracion: { type: "integer" }, descripcion: { type: "string" }, hecho: { type: "boolean" }, eliminar: { type: "boolean" },
+    } },
+    annotations: Object.assign({}, ESCRIBE, { destructiveHint: true }),
+    run(E, a, datos) {
+      const id = sinPrefijo(a.id);
+      const evs = copia(datos["martin:eventos"] || []);
+      const i = evs.findIndex((e) => e.id === id);
+      if (i === -1) throw new Error("No encontré el evento ‹" + a.id + "›");
+      const viejo = evs[i];
+      if (a.eliminar) { evs.splice(i, 1); return { cambios: { "martin:eventos": evs }, resumen: "Eliminó evento " + viejo.titulo, texto: "Eliminé “" + viejo.titulo + "” (" + nombreFecha(E, viejo.fecha) + ")." }; }
+      const n = Object.assign({}, viejo);
+      if (a.titulo) { n.titulo = String(a.titulo).trim(); n.tarea = n.titulo; }
+      if (a.fecha) n.fecha = fechaDesde(E, a.fecha);
+      if (a.hora !== undefined) n.hora = hora2(a.hora);
+      if (a.duracion !== undefined) n.duracion = durMin(a.duracion, n.duracion || 60);
+      if (a.descripcion !== undefined) n.descripcion = a.descripcion;
+      if (a.hecho !== undefined) n.hecho = !!a.hecho;
+      evs[i] = n;
+      return { cambios: { "martin:eventos": evs }, resumen: "Modificó evento " + n.titulo,
+        texto: "Listo: “" + n.titulo + "”, " + nombreFecha(E, n.fecha) + (n.hora ? " " + n.hora : " (todo el día)") + (n.hecho ? ", hecho" : "") + "." };
+    },
+  },
+  {
+    name: "crear_objetivo_semanal", title: "Crear un objetivo semanal",
+    description: "Crea un objetivo de esta semana (pestaña Obj. semanales), con día y hora opcionales para que aparezca en Mi día y Semana. Úselo para \"esta semana tengo que…\" o \"el jueves trabajale a…\".",
+    inputSchema: { type: "object", required: ["tarea", "area"], properties: {
+      tarea: { type: "string" }, area: { type: "string", description: "Área existente (ver_objetivos_semana / ver_suenos)" },
+      seccion: { type: "string" }, subseccion: { type: "string" },
+      dia: { type: "string", description: "Día de ESTA semana: lunes…domingo, \"hoy\", \"mañana\" o AAAA-MM-DD" },
+      hora: { type: "string", description: "HH:MM; sin hora queda en \"sin hora\" del día" }, duracion: { type: "integer", description: "Minutos (60 por defecto si tiene hora)" },
+      prioridad: { type: "string", enum: ["urgente", "semanal", "no-olvides"], description: "semanal por defecto" },
+      subtareas: { type: "array", items: { type: "string" } },
+    } },
+    annotations: ESCRIBE,
+    run(E, a, datos) {
+      if (!String(a.tarea || "").trim()) throw new Error("Falta la tarea");
+      const dia = a.dia ? diaKey(E, a.dia) : null, hora = hora2(a.hora);
+      if (hora && !dia) throw new Error("Con hora hace falta el día");
+      const sufijo = Date.now() + "-" + Math.random().toString(36).slice(2, 6);
+      const nuevo = { categoria: a.area, seccion: a.seccion || "", subseccion: a.subseccion || "", tarea: String(a.tarea).trim(),
+        dia, hora, duracion: hora ? durMin(a.duracion, 60) : null, prioridad: a.prioridad || "semanal", descripcion: "",
+        subtareas: (a.subtareas || []).filter(Boolean).map((t, i) => ({ id: "st-" + sufijo + "-" + i, titulo: String(t), hecha: false })),
+        id: "man-" + sufijo, manual: true };
+      const man = copia(datos["martin:objetivos_manuales"] || []); man.push(nuevo);
+      const cambios = { "martin:objetivos_manuales": man };
+      if (dia) { const asg = copia(datos["martin:asignaciones"] || {}); asg[nuevo.id] = { dia, hora, duracion: nuevo.duracion }; cambios["martin:asignaciones"] = asg; }
+      // ¿Quedaría oculto por no tener área/sección vigente? Se avisa.
+      const E2 = armarEstado(Object.assign({}, datos, cambios), { esDueno: E.esDueno, ahora: E.ahora });
+      const visible = E2.vigentes.some((o) => o.id === nuevo.id);
+      return { cambios, resumen: "Objetivo: " + nuevo.tarea,
+        texto: "Creado ‹" + nuevo.id + "›: " + nuevo.tarea + " (" + [a.area, a.seccion].filter(Boolean).join(" › ") + ")" + (dia ? ", " + DIA_LARGO[dia] + (hora ? " " + hora : " sin hora") : ", sin día") + "." +
+          (visible ? "" : " OJO: esa área/sección no existe en su taxonomía, así que la app lo muestra como archivado. Conviene usar un área/sección existente (ver_suenos).") };
+    },
+  },
+  {
+    name: "modificar_objetivo_semanal", title: "Modificar un objetivo semanal",
+    description: "Cambia un objetivo de la semana: nombre, día y hora (o sacarle el día), duración, prioridad, cumplido, archivar, o tildar una subtarea por su nombre. El id ‹…› sale de ver_objetivos_semana o ver_agenda.",
+    inputSchema: { type: "object", required: ["id"], properties: {
+      id: { type: "string" }, tarea: { type: "string" },
+      dia: { type: "string", description: "Día de esta semana, o \"ninguno\" para sacarlo de la agenda" }, hora: { type: "string", description: "HH:MM o \"\" para dejarlo sin hora" },
+      duracion: { type: "integer" }, prioridad: { type: "string", enum: ["urgente", "semanal", "no-olvides"] },
+      cumplido: { type: "boolean" }, archivar: { type: "boolean", description: "true archiva, false lo devuelve" },
+      subtarea: { type: "string", description: "Nombre (o parte) de la subtarea a tildar/destildar" }, subtarea_hecha: { type: "boolean" },
+      agregar_subtarea: { type: "string" },
+    } },
+    annotations: ESCRIBE,
+    run(E, a, datos) {
+      const o = buscarObjetivo(E, a.id);
+      const cambios = {}, hechos = [];
+      if (String(o.id).indexOf("rec-") === 0) {
+        // Recurrentes: sólo se tachan, por período (como toggleRecurrenteObjetivo).
+        if (a.cumplido === undefined) throw new Error("Las recurrentes se administran en Organizar; desde acá sólo se marcan cumplidas");
+        const recs = copia(datos["martin:recurrentes"] && datos["martin:recurrentes"].length ? datos["martin:recurrentes"] : E.recurrentes);
+        const real = String(o.id).replace(/^rec-/, "");
+        const r = recs.find((x) => x.id === real); if (!r) throw new Error("No encontré la recurrente");
+        const per = r.frecuencia === "semanal" ? E.N.weekKeyOf(E.ahora) : E.ahora.getFullYear() + "-" + String(E.ahora.getMonth() + 1).padStart(2, "0");
+        r.completadas = Object.assign({}, r.completadas || {});
+        if (a.cumplido) r.completadas[per] = E.N.fechaISOde(E.ahora); else delete r.completadas[per];
+        return { cambios: { "martin:recurrentes": recs }, resumen: "Recurrente " + textoDe(o), texto: "“" + textoDe(o) + "” " + (a.cumplido ? "marcada cumplida" : "vuelve a pendiente") + " para este período." };
+      }
+      const campos = {};
+      if (a.tarea) { campos.tarea = String(a.tarea).trim(); hechos.push("nombre"); }
+      if (a.prioridad) { campos.prioridad = a.prioridad; hechos.push("prioridad " + a.prioridad); }
+      if (a.archivar !== undefined) { campos.archivado = !!a.archivar; hechos.push(a.archivar ? "archivado" : "desarchivado"); }
+      if (a.subtarea !== undefined || a.agregar_subtarea) {
+        let subs = copia(o.subtareas || []);
+        if (a.agregar_subtarea) { subs.push({ id: "st-" + Date.now().toString(36), titulo: String(a.agregar_subtarea), hecha: false }); hechos.push("subtarea nueva"); }
+        if (a.subtarea !== undefined) {
+          const q = normTxt(a.subtarea), st = subs.find((x) => normTxt(x.titulo).indexOf(q) !== -1);
+          if (!st) throw new Error("No encontré la subtarea “" + a.subtarea + "”. Tiene: " + subs.map((x) => x.titulo).join(", "));
+          st.hecha = a.subtarea_hecha !== false; hechos.push("subtarea “" + st.titulo + "” " + (st.hecha ? "☑" : "☐"));
+        }
+        campos.subtareas = subs;
+      }
+      // Día / hora: como asignarObjetivo (cajón de asignaciones; suelta las franjas acopladas).
+      if (a.dia !== undefined || a.hora !== undefined) {
+        const quitar = a.dia !== undefined && /^(ninguno|ninguna|sin dia|sin día|null|)$/i.test(String(a.dia).trim());
+        const dia = quitar ? null : (a.dia !== undefined ? diaKey(E, a.dia) : o.dia);
+        const hora = quitar ? null : (a.hora !== undefined ? hora2(a.hora) : o.hora);
+        if (hora && !dia) throw new Error("Con hora hace falta el día");
+        const asg = copia(datos["martin:asignaciones"] || {});
+        const dur = hora ? durMin(a.duracion, o.duracion || 60) : null;
+        if (!dia) delete asg[o.id]; else asg[o.id] = { dia, hora, duracion: dur };
+        cambios["martin:asignaciones"] = asg;
+        Object.assign(campos, { dia, hora, duracion: hora ? dur : o.duracion || null });
+        if (o.acoples || o.acople) Object.assign(campos, { acoples: null, acople: null });
+        hechos.push(dia ? DIA_LARGO[dia] + (hora ? " " + hora : " sin hora") : "sin día");
+      } else if (a.duracion !== undefined) { campos.duracion = durMin(a.duracion, 60); hechos.push(campos.duracion + " min"); }
+      if (Object.keys(campos).length) cambiarCamposObjetivo(datos, cambios, o, campos);
+      if (a.cumplido !== undefined) {
+        const comp = copia(datos["martin:completados"] || {});
+        comp[E.N.completadoKey(o, E.ahora)] = !!a.cumplido;
+        cambios["martin:completados"] = comp; hechos.push(a.cumplido ? "cumplido ✓" : "pendiente");
+      }
+      if (!hechos.length) throw new Error("No me dijo qué cambiar");
+      return { cambios, resumen: "Objetivo " + textoDe(o) + ": " + hechos.join(", "), texto: "“" + textoDe(o) + "”: " + hechos.join(", ") + "." };
+    },
+  },
+  {
+    name: "marcar_bloque_hecho", title: "Marcar hecho un bloque del día",
+    description: "Tacha (o destacha) un bloque de Mi día de ESTA semana: rutina o actividad. Para objetivos use modificar_objetivo_semanal (cumplido) y para eventos modificar_evento (hecho). El id ‹…› sale de ver_agenda.",
+    inputSchema: { type: "object", required: ["fecha", "id"], properties: { fecha: { type: "string" }, id: { type: "string" }, hecho: { type: "boolean", description: "true por defecto" } } },
+    annotations: ESCRIBE,
+    run(E, a, datos) {
+      const f = fechaDesde(E, a.fecha);
+      if (E.fechasSemana.indexOf(f) === -1) throw new Error("Sólo se tachan bloques de esta semana");
+      const id = String(a.id).replace(/^‹|›$/g, "");
+      const b = E.dia(f).agenda.find((x) => x.id === id);
+      if (!b) throw new Error("No hay un bloque ‹" + id + "› ese día");
+      if (b.tipo === "objetivo") return HERRAMIENTAS.find((h) => h.name === "modificar_objetivo_semanal").run(E, { id: b.objetivoId, cumplido: a.hecho !== false }, datos);
+      if (b.tipo === "evento") return HERRAMIENTAS.find((h) => h.name === "modificar_evento").run(E, { id: b.eventoId, hecho: a.hecho !== false }, datos);
+      const k = E.N.weekKeyOf(E.ahora) + "::" + E.N.DIAS[E.N.fechaDeISO(f).getDay()].key + "::" + b.id;
+      const h = copia(datos["martin:bloques_hechos"] || {});
+      if (a.hecho === false) delete h[k]; else h[k] = true;
+      return { cambios: { "martin:bloques_hechos": h }, resumen: (a.hecho === false ? "Destachó " : "Tachó ") + b.titulo, texto: "“" + b.titulo + "” " + (a.hecho === false ? "vuelve a pendiente" : "marcado hecho ✓") + "." };
+    },
+  },
+  {
+    name: "todos_del_dia", title: "To-do's de una actividad",
+    description: "Agrega un to-do concreto dentro de una actividad de un día (\"en Clientes del jueves: llamar a Pérez\"), o tilda/destilda/borra uno por su nombre. Viven en esa fecha.",
+    inputSchema: { type: "object", required: ["fecha", "id"], properties: {
+      fecha: { type: "string" }, id: { type: "string", description: "‹id› del bloque en ver_agenda" },
+      agregar: { type: "string" }, todo: { type: "string", description: "Nombre (o parte) de un to-do existente" },
+      hecho: { type: "boolean" }, borrar: { type: "boolean" },
+    } },
+    annotations: ESCRIBE,
+    run(E, a, datos) {
+      const f = fechaDesde(E, a.fecha);
+      const id = String(a.id).replace(/^‹|›$/g, "");
+      const b = E.dia(f).agenda.find((x) => x.id === id);
+      if (!b) throw new Error("No hay un bloque ‹" + id + "› ese día");
+      const base = E.N.idBase(b.id);
+      const td = copia(datos["martin:todos_dia"] || {});
+      const dia = td[f] = td[f] || {};
+      let lista = dia[base] = dia[base] || [];
+      const hechos = [];
+      if (a.agregar) { lista.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), titulo: String(a.agregar).trim(), hecha: false }); hechos.push("agregué “" + a.agregar + "”"); }
+      if (a.todo) {
+        const q = normTxt(a.todo), t = lista.find((x) => normTxt(x.titulo).indexOf(q) !== -1);
+        if (!t) throw new Error("No encontré ese to-do. Hay: " + (lista.map((x) => x.titulo).join(", ") || "ninguno"));
+        if (a.borrar) { dia[base] = lista = lista.filter((x) => x !== t); hechos.push("borré “" + t.titulo + "”"); }
+        else { t.hecha = a.hecho !== false; hechos.push("“" + t.titulo + "” " + (t.hecha ? "☑" : "☐")); }
+      }
+      if (!hechos.length) throw new Error("No me dijo qué hacer con los to-do's");
+      if (!lista.length) delete dia[base];
+      if (!Object.keys(dia).length) delete td[f];
+      return { cambios: { "martin:todos_dia": td }, resumen: "To-do en " + b.titulo + " " + f, texto: b.titulo + " (" + nombreFecha(E, f) + "): " + hechos.join(", ") + "." };
+    },
+  },
+  {
+    name: "deshacer_ultimo_cambio", title: "Deshacer el último cambio",
+    description: "Vuelve atrás el último cambio que hizo Claude en Jarvis (o el indicado). Si el usuario tocó lo mismo después en la app, no pisa nada y avisa.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: Object.assign({}, ESCRIBE, { destructiveHint: true }),
+    async run(E, a, datos, c) {
+      const r = await fsFetch("/jarvis/" + c.uid + ":runQuery", c.tk, { method: "POST", body: JSON.stringify({ structuredQuery: {
+        from: [{ collectionId: "registro_claude" }], orderBy: [{ field: { fieldPath: "t" }, direction: "DESCENDING" }], limit: 10 } }) });
+      const regs = (r || []).filter((x) => x.document).map((x) => ({ name: x.document.name, ...desdeFS({ mapValue: { fields: x.document.fields } }) }));
+      const ult = regs.find((x) => !x.deshecho);
+      if (!ult) return "No hay cambios míos para deshacer.";
+      const cambios = {};
+      for (const k of Object.keys(ult.despues || {})) {
+        const ahora = datos[k] === undefined ? null : JSON.stringify(datos[k]);
+        if (ahora !== ult.despues[k]) return "No deshago “" + ult.resumen + "”: después se volvió a cambiar " + k.replace("martin:", "") + " en la app, y pisaría eso. Dígame qué quiere dejar y lo arreglo a mano.";
+        cambios[k] = ult.antes[k] === null ? null : JSON.parse(ult.antes[k]);
+      }
+      return { cambios, sinRegistro: true, resumen: "Deshacer", texto: "Deshecho: " + ult.resumen + ".",
+        despues: () => fsFetch("/" + ult.name.split("/documents/")[1] + "?updateMask.fieldPaths=deshecho", c.tk, { method: "PATCH", body: JSON.stringify({ fields: { deshecho: aFS(true) } }) }) };
+    },
+  },
+);
+function normTxt(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim(); }
