@@ -10,6 +10,19 @@ function crearNucleo(hooks) {
   hooks = hooks || {};
   // Lo que en la app es del navegador, acá no existe: íconos y Google Calendar.
   const window = { JARVIS_PLANTILLA: hooks.esDueno !== false };
+  // Google Calendar: lo último que la app leyó y guardó en martin:gcal (viaja
+  // con la cuenta). Misma regla que window.JarvisGCal.eventosDe de la app.
+  if (hooks.gcal) {
+    const g = hooks.gcal;
+    window.JarvisGCal = { eventosDe(fechaISO) {
+      if (!fechaISO || !g.conectado) return [];
+      return (g.eventos || []).filter((e) => {
+        if (!e) return false;
+        if (e.todoElDia && e.fechaFin) return e.fecha <= fechaISO && fechaISO < e.fechaFin;
+        return e.fecha === fechaISO;
+      });
+    } };
+  }
   const Heart = null, Sparkles = null, Users = null, Briefcase = null, Brain = null,
         Dumbbell = null, Coffee = null, Rocket = null, Target = null, TrendingUp = null;
   // La app guarda en el navegador; el núcleo sólo avisa qué habría guardado.
@@ -22,6 +35,7 @@ function crearNucleo(hooks) {
 
   return {
     // Estado global de la app (los "let" de arriba), para que el cerebro lo cargue.
+    __gcal(fechaISO) { return window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaISO) : []; },
     poner(nombre, valor) {
       switch (nombre) {
         case "RUTINA_LABORAL": RUTINA_LABORAL = valor; break;

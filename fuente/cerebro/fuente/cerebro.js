@@ -38,7 +38,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f3c-2026-12-15";
+const VERSION = "claude-f3d-2026-12-16";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -805,6 +805,7 @@ function pemABytes(pem) {
 /*@@NUCLEO@@*/
 
 const DESFASE_AR_MIN = -180;
+function window_gcal(N, f) { return [].concat(N.__gcal ? N.__gcal(f) : []); }
 function ahoraArgentina(ms) { return new Date((ms == null ? Date.now() : ms) + DESFASE_AR_MIN * 60000); }
 
 // datos: { "martin:eventos": [...], ... } ya parseados (como leerDatos).
@@ -813,7 +814,8 @@ function armarEstado(datos, opciones) {
   const esDueno = !!opciones.esDueno;
   const ahora = opciones.ahora || ahoraArgentina();
   const leer = (k, def) => (datos[k] === undefined || datos[k] === null ? def : datos[k]);
-  const N = crearNucleo({ esDueno });
+  const gcal = leer("martin:gcal", null);
+  const N = crearNucleo({ esDueno, gcal });
 
   // loadSyncData(): en la app publicada los *_sync_data.js no existen → defaults
   // del dueño o vacío para una cuenta nueva.
@@ -887,16 +889,18 @@ function armarEstado(datos, opciones) {
     const dayKey = N.DIAS[f.getDay()].key;
     const deEstaSemana = fechasSemana.indexOf(fechaISO) !== -1;
     const lista = deEstaSemana ? vigentes : [];
-    const agenda = N.buildDayAgenda(dayKey, lista, deEstaSemana ? semKey : N.semanaKeyDe(f), fechaISO);
+    // { gcal: true } como Mi día: los eventos de Google Calendar entran a la par.
+    const agenda = N.buildDayAgenda(dayKey, lista, deEstaSemana ? semKey : N.semanaKeyDe(f), fechaISO, { gcal: true });
+    const gcalTodoElDia = window_gcal(N, fechaISO).filter((e) => e.todoElDia);
     return {
       fecha: fechaISO, dia: dayKey, deEstaSemana,
-      agenda,
+      agenda, gcalTodoElDia,
       sinHora: deEstaSemana ? N.pendientesDelDia(dayKey, lista) : [],
       choques: N.choquesDeAgenda(agenda),
     };
   }
 
-  return { N, ahora, esDueno, semKey, fechasSemana, taxonomia, modelo: modeloOk ? modelo : null,
+  return { N, ahora, esDueno, semKey, gcal, fechasSemana, taxonomia, modelo: modeloOk ? modelo : null,
     objetivos, objetivosVista, vigentes, eventos, recurrentes, dia };
 }
 
@@ -919,7 +923,7 @@ const CLAVES_CUENTA = [
   "martin:rutina_overrides", "martin:bloques_custom", "martin:semana_overrides", "martin:rutina_general",
   "martin:eventos", "martin:todos_dia", "martin:recurrentes", "martin:taxonomia", "martin:lp_model_v3",
   "martin:completados", "martin:asignaciones", "martin:objetivos_manuales", "martin:objetivos_overrides",
-  "martin:objetivos_ocultos", "martin:bloques_hechos",
+  "martin:objetivos_ocultos", "martin:bloques_hechos", "martin:gcal",
 ];
 
 async function huella(llave) {
@@ -1141,16 +1145,18 @@ function nombreFecha(E, iso) {
 }
 function finDe(E, b) { return E.N.minutesToTime(E.N.timeToMinutes(b.hora) + (b.duracion || 30)); }
 function ruta(x) { return [x.categoria || x.area, x.seccion, x.subseccion].filter(Boolean).join(" › "); }
-const TIPO = { general: "rutina", bloque: "rutina", especificas: "rutina", custom: "actividad", objetivo: "objetivo", evento: "evento" };
+const TIPO = { general: "rutina", bloque: "rutina", especificas: "rutina", custom: "actividad", objetivo: "objetivo", evento: "evento", gcal: "Google Calendar, sólo lectura" };
 
 function textoDia(E, iso, hechos) {
   const D = E.dia(iso);
   const semHecho = E.N.weekKeyOf(E.N.fechaDeISO(iso));
   const L = [nombreFecha(E, iso) + ":"];
-  if (!D.agenda.length && !D.sinHora.length) L.push("  (nada agendado)");
+  if (!D.agenda.length && !D.sinHora.length && !D.gcalTodoElDia.length) L.push("  (nada agendado)");
+  D.gcalTodoElDia.forEach((e) => L.push("  Todo el día: " + e.titulo + " [Google Calendar" + (e.calendario ? " · " + e.calendario : "") + "]"));
   D.agenda.forEach((b) => {
     let t = "  " + b.hora + "–" + finDe(E, b) + " " + b.titulo;
-    const r = ruta(b); if (r && r !== b.titulo) t += " · " + r;
+    const r = b.tipo === "gcal" ? (b.calendario || "") : ruta(b); if (r && r !== b.titulo) t += " · " + r;
+    if (b.tipo === "gcal" && b.lugar) t += " · " + b.lugar;
     const etiquetas = [TIPO[b.tipo] || b.tipo];
     if (b.tipo === "custom" && b.origenSemana) etiquetas[0] = "actividad de esta semana";
     if (b.acopladoDe) etiquetas.push("en la franja de " + b.acopladoDe);
@@ -1183,7 +1189,9 @@ const HERRAMIENTAS = [
       const out = [];
       for (let i = 0; i < n; i++) out.push(textoDia(E, sumarDias(E, desde, i), hechos));
       const ahora = "Ahora: " + nombreFecha(E, E.N.fechaISOde(E.ahora)) + ", " + E.N.minutesToTime(E.ahora.getHours() * 60 + E.ahora.getMinutes()) + ".";
-      const nota = out.some((x, i) => !E.fechasSemana.includes(sumarDias(E, desde, i))) ? "\n(Fuera de esta semana sólo se ven la rutina y los eventos: los objetivos semanales son de la semana en curso.)" : "";
+      const g = E.gcal;
+      const notaG = g && g.conectado ? "\n(Google Calendar: lo que la app leyó por última vez" + (isFinite(+new Date(g.ultima)) && g.ultima ? ", " + new Date(+new Date(g.ultima) + DESFASE_AR_MIN * 60000).toISOString().slice(0, 16).replace("T", " ") : "") + "; abarca 14 días. Esos eventos se cambian en Google Calendar, no acá.)" : "";
+      const nota = notaG + (out.some((x, i) => !E.fechasSemana.includes(sumarDias(E, desde, i))) ? "\n(Fuera de esta semana sólo se ven la rutina y los eventos: los objetivos semanales son de la semana en curso.)" : "");
       return ahora + "\n\n" + out.join("\n\n") + nota;
     },
   },
@@ -1493,6 +1501,7 @@ HERRAMIENTAS.push(
       const id = String(a.id).replace(/^‹|›$/g, "");
       const b = E.dia(f).agenda.find((x) => x.id === id);
       if (!b) throw new Error("No hay un bloque ‹" + id + "› ese día");
+      if (b && b.tipo === "gcal") throw new Error("Ese es un evento de Google Calendar: se cambia en Google Calendar (si tiene ese conector, úselo), no en Jarvis");
       if (b.tipo === "objetivo") return HERRAMIENTAS.find((h) => h.name === "modificar_objetivo_semanal").run(E, { id: b.objetivoId, cumplido: a.hecho !== false }, datos);
       if (b.tipo === "evento") return HERRAMIENTAS.find((h) => h.name === "modificar_evento").run(E, { id: b.eventoId, hecho: a.hecho !== false }, datos);
       const k = E.N.weekKeyOf(E.ahora) + "::" + E.N.DIAS[E.N.fechaDeISO(f).getDay()].key + "::" + b.id;
@@ -1515,6 +1524,7 @@ HERRAMIENTAS.push(
       const id = String(a.id).replace(/^‹|›$/g, "");
       const b = E.dia(f).agenda.find((x) => x.id === id);
       if (!b) throw new Error("No hay un bloque ‹" + id + "› ese día");
+      if (b && b.tipo === "gcal") throw new Error("Ese es un evento de Google Calendar: se cambia en Google Calendar (si tiene ese conector, úselo), no en Jarvis");
       const base = E.N.idBase(b.id);
       const td = copia(datos["martin:todos_dia"] || {});
       const dia = td[f] = td[f] || {};
@@ -1653,6 +1663,8 @@ HERRAMIENTAS.push(
       if (semana && E.fechasSemana.indexOf(f) === -1) throw new Error("\"esta_semana\" es para días de esta semana");
       const { dayKey, b } = bloqueDelDia(E, f, id);
       if (!b && a.accion !== "restaurar") throw new Error("No hay un bloque ‹" + id + "› el " + nombreFecha(E, f));
+      if (b && b.tipo === "gcal") throw new Error("Ese es un evento de Google Calendar: se cambia en Google Calendar (si tiene ese conector, úselo), no en Jarvis");
+
       if (b && (b.tipo === "evento" || b.tipo === "objetivo")) throw new Error("Ese bloque es un " + b.tipo + ": use " + (b.tipo === "evento" ? "modificar_evento" : "modificar_objetivo_semanal"));
       const idReal = b ? E.N.idBase(b.id) : id;
       const nombre = b ? b.titulo : id;
