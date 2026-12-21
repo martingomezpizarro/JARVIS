@@ -830,8 +830,8 @@ function pemABytes(pem) {
 // ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 //  NÚCLEO DE JARVIS — GENERADO AUTOMÁTICAMENTE, NO EDITAR A MANO
-//  Origen: dashboard-martin.html (modificado 2026-12-21 21:17)
-//  Generado: 2026-12-21 21:18 por construir_cerebro.mjs
+//  Origen: dashboard-martin.html (modificado 2026-12-21 21:37)
+//  Generado: 2026-12-21 21:43 por construir_cerebro.mjs
 //  Son las MISMAS funciones con las que la app arma Mi día, la Semana y los
 //  objetivos, copiadas tal cual del dashboard. Si cambia el dashboard, se
 //  vuelve a generar; nunca se corrigen acá.

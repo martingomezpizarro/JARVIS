@@ -13,6 +13,21 @@
   <!-- Tailwind (Play CDN) -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
+    // Una sola paleta: quedaban naranjas, celestes, verdes y violetas de versiones
+    // anteriores. Se traducen acá a los cuatro colores de la identidad —dorado,
+    // jade, laca y pergamino— y ninguna pantalla puede salirse.
+    const LACA = {
+      50: '#FCEFEB', 100: '#F8DCD5', 200: '#F1BDB2', 300: '#F5A896', 400: '#F08A76',
+      500: '#C0412F', 600: '#B5372A', 700: '#8F2B21', 800: '#6E2119', 900: '#4E1812', 950: '#2C0E0A',
+    };
+    const JADE = {
+      50: '#E8F3EC', 100: '#CFE6D8', 200: '#A3CFB4', 300: '#7FD1AC', 400: '#4FA97F',
+      500: '#237A56', 600: '#1E6A4B', 700: '#18563D', 800: '#12422F', 900: '#0C2E21', 950: '#081F16',
+    };
+    const DORADO = {
+      50: '#FDF8EA', 100: '#FAEFD3', 200: '#F6E2B5', 300: '#F0D08A', 400: '#EBC36A',
+      500: '#E6B54A', 600: '#8A5E0C', 700: '#6F4B09', 800: '#553A08', 900: '#3F2C07', 950: '#271B04',
+    };
     tailwind.config = {
       darkMode: 'class',
       theme: {
@@ -25,6 +40,7 @@
           // se lea sobre fondo claro (4.5:1).
           colors: {
             white: '#FFFDF8',
+            orange: DORADO, sky: JADE, emerald: JADE, green: JADE, violet: JADE, purple: JADE, red: LACA,
             amber: {
               50: '#FDF8EA', 100: '#FAEFD3', 200: '#F6E2B5', 300: '#F0D08A', 400: '#EBC36A',
               500: '#E6B54A', 600: '#8A5E0C', 700: '#6F4B09', 800: '#553A08', 900: '#3F2C07', 950: '#271B04',
@@ -35,9 +51,9 @@
             },
             jade: {
               50: '#E8F3EC', 100: '#CFE6D8', 200: '#A3CFB4', 300: '#7FD1AC', 400: '#4FA97F',
-              500: '#237A56', 600: '#1E6A4B', 700: '#18563D', 800: '#12422F', 900: '#0C2E21',
+              500: '#237A56', 600: '#1E6A4B', 700: '#18563D', 800: '#12422F', 900: '#0C2E21', 950: '#081F16',
             },
-            laca: { 400: '#F08A76', 500: '#C0412F', 600: '#B5372A', 700: '#8F2B21' },
+            laca: LACA,
             durazno: { 200: '#F8E1D5', 300: '#F3CDBA', 400: '#E8B9A3', 500: '#E89C7E' },
           },
           fontFamily: {
@@ -45,7 +61,7 @@
             sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
             mono: ['ui-monospace', 'SFMono-Regular', 'monospace'],
           },
-          borderRadius: { lg: '10px', xl: '16px', '2xl': '24px' }
+          borderRadius: { md: '10px', lg: '12px', xl: '16px', '2xl': '24px' }
         }
       }
     }
@@ -120,6 +136,13 @@
       --success:         #3B6D11;
       --success-bg:      #EAF3DE;
       --neutral-pill-bg: #F1EFE8;
+      --solido:          #E6B54A;   /* botón principal: dorado, en toda la app */
+      --sobre-solido:    #0E0D0A;
+      /* Prioridades: texto y fondo legibles en los dos temas */
+      --pri-urgente: #8F2B21;  --pri-urgente-bg: #F8DCD5;
+      --pri-semanal: #6F4B09;  --pri-semanal-bg: #FAEFD3;
+      --pri-olvides: #4F493E;  --pri-olvides-bg: #E8E1D2;
+      color-scheme: light;
 
       --focus-ring:      #E6B54A;
 
@@ -168,6 +191,10 @@
       --success-bg:      #12422F;
       --neutral-pill-bg: #24211A;
       --track-on-tint:   rgba(0,0,0,0.14);
+      --pri-urgente: #F5A896;  --pri-urgente-bg: #3A1712;
+      --pri-semanal: #EBC36A;  --pri-semanal-bg: #332611;
+      --pri-olvides: #CEC5B4;  --pri-olvides-bg: #2A2620;
+      color-scheme: dark;           /* calendarios, relojes y casilleros nativos */
     }
 
     /* Foco de teclado visible en todos los controles de la vista */
@@ -185,7 +212,38 @@
     .lp-row-actions { opacity: 0; transition: opacity .12s; }
     .lp-row:hover .lp-row-actions,
     .lp-row:focus-within .lp-row-actions { opacity: 1; }
-    @media (hover: none) { .lp-row-actions { opacity: 1; } }
+    /* Varios Samsung informan "hay hover" aunque se usen con el dedo: por eso
+       se mira además el tipo de puntero. */
+    @media (hover: none), (pointer: coarse), (max-width: 767px) { .lp-row-actions { opacity: 1; } }
+
+    /* ── Tabla de "I have a dream" según el ANCHO QUE TIENE, no el aparato ──
+       Con lugar, son las cuatro columnas de siempre. Cuando no entran (celular,
+       tablet parada, ventana angosta) las tres primeras pasan a ser títulos y
+       los objetivos usan todo el ancho: antes había que deslizar de costado y
+       los títulos quedaban de una palabra por renglón. */
+    .lp-scroll { container: lp-tabla / inline-size; }
+    @container lp-tabla (max-width: 860px) {
+      .lp-etiquetas { display: none !important; }
+      .lp-fila { flex-direction: column !important; }
+      .lp-c-area, .lp-c-sec, .lp-c-sub { width: 100% !important; }
+      .lp-c-area { padding: 14px !important; }
+      .lp-c-sec { padding: 12px 14px 8px !important; }
+      .lp-c-sub { padding: 8px 14px 6px 24px !important; }
+      .lp-c-sub.lp-vacia, .lp-pie-relleno { display: none !important; }
+      .lp-fila .lp-hair-l { border-left: none; }
+      .lp-c-sec, .lp-c-sub { flex-direction: row !important; align-items: center; justify-content: space-between !important; gap: 8px; }
+      .lp-c-sec > .lp-row-actions, .lp-c-sub > .lp-row-actions { margin: 0 !important; flex-shrink: 0; }
+    }
+    /* Fila de un objetivo: título arriba a todo el ancho; abajo, los datos a la
+       izquierda y las acciones a la derecha. */
+    .lp-obj-caja { container: lp-obj / inline-size; }
+    .lp-obj { cursor: pointer; }
+    @container lp-obj (max-width: 640px) {
+      .lp-obj { flex-wrap: wrap; padding: 12px 10px !important; row-gap: 8px !important; }
+      .lp-obj-titulo { flex: 1 1 calc(100% - 48px) !important; }
+      .lp-obj-datos { flex: 1 1 auto; justify-content: flex-start !important; padding-left: 22px; max-width: none !important; }
+      .lp-obj > .lp-row-actions { margin-left: auto; }
+    }
     .lp-grab { touch-action: none; cursor: grab; }
     .lp-grab:active { cursor: grabbing; }
   </style>
@@ -235,12 +293,65 @@
     body { padding-bottom: env(safe-area-inset-bottom); }
 
     /* ── Dispositivos sin mouse (celular y tablet) ───────────────────── */
-    @media (hover: none) {
+    @media (hover: none), (pointer: coarse), (max-width: 767px) {
       /* Los botones de editar / eliminar / archivar viven detrás de un hover.
          Sin mouse no hay hover: se muestran siempre, algo atenuados. */
-      .group-hover\:opacity-100 { opacity: 1 !important; }
-      .opacity-0.group-hover\:opacity-100 { opacity: .65 !important; }
+      .group-hover\:opacity-100, .jarvis-acciones { opacity: 1 !important; }
     }
+
+    /* ── Todo lo que se toca con el DEDO, sea celular o tablet ───────────
+       Antes esto dependía del ancho (≤767px) y la tablet quedaba afuera: ahí
+       el lápiz y la campanita medían 21px. */
+    @media (max-width: 767px), (pointer: coarse) {
+      button, [role="button"], summary { min-height: 36px; }
+      :where(button:has(> svg:only-child)) { display: inline-flex; align-items: center; justify-content: center; }
+      button:has(> svg:only-child) { min-width: 36px; }
+      input[type="checkbox"] { width: 20px !important; height: 20px !important; }
+      /* ...salvo la grilla de Semana y lo que tiene su tamaño propio */
+      .jarvis-grid button, .jarvis-grid [role="button"], .jarvis-libre button, .lp-grab { min-height: 0; min-width: 0; }
+      .lp-grab { padding: 8px 6px !important; margin: -6px 0 !important; }
+    }
+
+    /* Mi día en celular: los botones siguen midiendo 36px pero no le roban
+       ancho al nombre de la actividad. */
+    @media (max-width: 767px) {
+      .jarvis-bloque { gap: 10px !important; padding: 14px 6px 14px 14px !important; }
+      .jarvis-bloque > button { margin-left: -8px; }
+      .jarvis-bloque > button + button { margin-left: -12px; }
+    }
+
+    /* Lista de Obj. semanales en celular: el texto a todo el ancho y los
+       botones en su propio renglón (antes le dejaban 88px al título). */
+    @media (max-width: 767px) {
+      .jarvis-fila-obj { flex-wrap: wrap; }
+      .jarvis-fila-obj > .flex-1 { flex-basis: calc(100% - 52px); }
+      .jarvis-fila-obj > .flex-1 + button { margin-left: auto; }
+    }
+
+    /* Un hito en celular: texto a todo el ancho; fecha y botones debajo. */
+    @media (max-width: 767px) {
+      .jarvis-hito { flex-wrap: wrap; row-gap: 2px !important; }
+      .jarvis-hito > :nth-child(2) { flex: 1 1 calc(100% - 44px) !important; }
+      .jarvis-hito > :nth-child(3) { margin-left: 30px; margin-right: auto; }
+    }
+    @media (max-width: 767px), (pointer: coarse) {
+      .lp-color { width: 28px !important; height: 28px !important; min-height: 0 !important; }
+    }
+
+    /* ── Legibilidad, en todos los aparatos ──────────────────────────────
+       Nada por debajo de 11px, y los grises de texto con contraste suficiente
+       en los dos temas (los de antes daban 2,7:1 sobre el fondo claro). */
+    .text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 11px !important; line-height: 1.35 !important; }
+    :where(html:not(.dark)) .text-neutral-400:not(:hover) { color: #746B5A; }
+    :where(html:not(.dark)) .text-neutral-300:not(:hover) { color: #8C826F; }
+    :where(.dark) .text-neutral-500:not(:hover) { color: #9A907E; }
+    :where(.dark) :is(.text-red-500, .text-red-600):not(:hover) { color: #F08A76; }
+    :where(.dark) :is(.text-green-600, .text-emerald-600):not(:hover) { color: #7FD1AC; }
+    :where(.dark) .text-amber-600:not(:hover) { color: #E6B54A; }
+    .dark .dark\:text-neutral-600:not(:hover), .dark .dark\:text-neutral-700:not(:hover) { color: #8A806E; }
+
+    /* El panda flota abajo a la derecha: que nunca tape el final de una página */
+    .jarvis-pad { padding-bottom: 96px !important; }
 
     /* ── Ancho siempre pegado a la pantalla ──────────────────────────────
        Si algún elemento desborda a lo ancho, el navegador agranda el lienzo
@@ -262,23 +373,7 @@
 
     /* ── Pantallas chicas ────────────────────────────────────────────── */
     @media (max-width: 767px) {
-      /* "I have a dream": las 4 columnas se deslizan hacia el costado con el
-         dedo. El ancho mínimo garantiza que la columna de objetivos tenga
-         lugar para el texto, la fecha y los botones de editar/eliminar. */
-      .lp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -0.75rem; padding: 0 .75rem 6px; }
-      .lp-scroll .lp-min { min-width: 820px; }
-      .lp-scroll .lp-etiquetas { display: flex !important; }
-
-      /* Piso de legibilidad: nada por debajo de 11px */
-      .text-\[9px\], .text-\[10px\] { font-size: 11px !important; line-height: 1.35 !important; }
-      .text-\[11px\] { font-size: 12px !important; }
-
       /* Áreas tocables: 40px de alto mínimo en botones y checkboxes */
-      button, [role="button"], summary { min-height: 36px; }
-      input[type="checkbox"] { width: 20px !important; height: 20px !important; }
-      /* ...salvo dentro de la grilla de Semana, que se maneja aparte */
-      .jarvis-grid button { min-height: 0; }
-
       /* Campos de texto a 16px: por debajo de eso iOS hace zoom solo al tocar */
       input[type="text"], input[type="time"], input[type="date"],
       input[type="number"], select, textarea { font-size: 16px !important; }
@@ -323,8 +418,6 @@
 
       /* Acciones que en escritorio aparecen al pasar el mouse. En pantalla
          táctil no hay mouse: si siguen invisibles, no existen. */
-      .jarvis-acciones { opacity: 1 !important; }
-
       /* Márgenes más finos para ganar ancho útil */
       .jarvis-pad { padding-left: .75rem !important; padding-right: .75rem !important; }
     }
@@ -475,7 +568,7 @@
     .jarvis-rail .jarvis-rail-item:hover { color: #F3EDE1; background: rgba(243, 237, 225, .08); }
     .jarvis-rail .jarvis-rail-item[data-activo] { color: #15130F; background: #E6B54A; }
     .jarvis-rail .jarvis-rail-pie { border-color: rgba(243, 237, 225, .08) !important; }
-    .jarvis-rail .jarvis-rail-pie button { color: var(--valle-riel-tinta) !important; border-color: rgba(243, 237, 225, .14) !important; }
+    .jarvis-rail .jarvis-rail-pie button { background: rgba(243, 237, 225, .06) !important; color: var(--valle-riel-tinta) !important; border-color: rgba(243, 237, 225, .14) !important; }
     .jarvis-rail .jarvis-rail-pie button:hover { color: #E6B54A !important; }
     :is(button, [role="button"], summary, a):focus-visible { outline-color: #E6B54A; }
     ::selection { background: rgba(230, 181, 74, .35); }
@@ -2925,9 +3018,9 @@ const AREAS = [
 ];
 
 const PRIORIDADES = {
-  urgente: { label: "Urgente diario", color: "#F1A08A", bg: "#3A1712" },
-  semanal: { label: "Semanal", color: "#E8B54D", bg: "#332611" },
-  "no-olvides": { label: "No te olvides", color: "#C9BCA0", bg: "#2A2620" },
+  urgente: { label: "Urgente diario", color: "var(--pri-urgente)", bg: "var(--pri-urgente-bg)" },
+  semanal: { label: "Semanal", color: "var(--pri-semanal)", bg: "var(--pri-semanal-bg)" },
+  "no-olvides": { label: "No te olvides", color: "var(--pri-olvides)", bg: "var(--pri-olvides-bg)" },
 };
 
 // ============================================================================
@@ -2944,6 +3037,34 @@ function tintaSobre(hex) {
     const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
     return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? "#15130F" : "#FFFDF8";
   } catch (_) { return "#15130F"; }
+}
+
+// El color de un área usado como TEXTO. El dorado de una ficha, escrito sobre
+// pergamino, no se lee (1,8:1): se oscurece —o se aclara, de noche— lo justo
+// para llegar a 4,5:1, conservando el tono.
+const _tintas = {};
+function tintaTexto(hex) {
+  const oscuro = document.documentElement.classList.contains("dark");
+  const k = hex + (oscuro ? "d" : "l");
+  if (_tintas[k]) return _tintas[k];
+  const m = /^#([0-9a-f]{6})/i.exec(String(hex || ""));
+  if (!m) return hex;
+  let c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  const lum = (v) => { const x = v.map((q) => { q /= 255; return q <= 0.03928 ? q / 12.92 : Math.pow((q + 0.055) / 1.055, 2.4); }); return 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2]; };
+  const fondo = lum(oscuro ? [36, 33, 26] : [238, 231, 214]), hacia = oscuro ? 255 : 0;
+  const contraste = () => { const a = lum(c), hi = Math.max(a, fondo), lo = Math.min(a, fondo); return (hi + 0.05) / (lo + 0.05); };
+  for (let i = 0; i < 40 && contraste() < 4.5; i++) c = c.map((q) => Math.round(q + (hacia - q) * 0.06 + (oscuro ? 0.5 : -0.5)));
+  c = c.map((q) => Math.max(0, Math.min(255, q)));
+  return (_tintas[k] = "#" + c.map((q) => q.toString(16).padStart(2, "0")).join(""));
+}
+// Vuelve a dibujar al cambiar de tema: los colores de arriba dependen de él.
+function useTema() {
+  const [, setT] = useState(0);
+  useEffect(() => {
+    const o = new MutationObserver(() => setT((t) => t + 1));
+    o.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => o.disconnect();
+  }, []);
 }
 
 function getAreaColor(area) {
@@ -3927,9 +4048,9 @@ function AreaIcon({ area, size = 14, tinta = null }) {
   // notaría que quedó huérfana.
   if (areaObsoleta(area)) return <Target size={size} style={{ color: COLOR_OBSOLETO }} />;
   const a = AREAS.find((x) => x.key === area);
-  if (a) { const Icon = a.icon; return <Icon size={size} style={{ color: tinta || a.color }} />; }
+  if (a) { const Icon = a.icon; return <Icon size={size} style={{ color: tinta || tintaTexto(a.color) }} />; }
   // Área personalizada (definida en la taxonomía): ícono genérico con su color
-  return <Target size={size} style={{ color: tinta || getAreaColor(area) }} />;
+  return <Target size={size} style={{ color: tinta || tintaTexto(getAreaColor(area)) }} />;
 }
 
 function Pill({ children, color, bg, active, onClick }) {
@@ -3938,7 +4059,7 @@ function Pill({ children, color, bg, active, onClick }) {
       onClick={onClick}
       className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full transition-all border whitespace-nowrap"
       style={{
-        color: active ? "#fff" : color,
+        color: active ? (/^#/.test(color) ? tintaSobre(color) : bg) : (/^#/.test(color) ? tintaTexto(color) : color),
         background: active ? color : bg,
         borderColor: active ? color : "transparent",
       }}
@@ -4213,7 +4334,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   return (
     <div className="space-y-5">
       {/* Selector de día */}
-      <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
+      <div className="grid grid-cols-7 gap-1 sm:gap-1.5 max-w-[560px] pb-1">
         {DIAS.map((d, i) => {
           const date = weekDates[i];
           const isToday = d.key === currentDayKey(now);
@@ -4222,7 +4343,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
             <button
               key={d.key}
               onClick={() => setSelectedDay(d.key)}
-              className={`flex flex-col items-center justify-center px-3 py-2 rounded-xl transition-all min-w-[56px] min-h-[56px] shrink-0 ${
+              className={`flex flex-col items-center justify-center px-0 py-2 rounded-xl transition-all min-w-0 min-h-[56px] ${
                 isSelected
                   ? "bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950"
                   : isToday
@@ -4232,7 +4353,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
             >
               <span className="text-[11px] font-bold uppercase tracking-wide opacity-80">{d.es}</span>
               <span className="font-serif text-xl font-extrabold leading-tight tabular-nums">{date.getDate()}</span>
-              {isToday && !isSelected && <span className="text-[9px]">hoy</span>}
+              
             </button>
           );
         })}
@@ -4248,7 +4369,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
         </h2>
         {esHoy && (
           <span className="text-sm font-semibold text-neutral-500 dark:text-neutral-400 tabular-nums">
-            Ahora {now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}
+            Ahora {now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
           </span>
         )}
       </div>
@@ -4344,7 +4465,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
                       background: col, color: tintaSobre(col), opacity: x.hecho ? 0.45 : 1,
                     }}
                   >
-                    {(x.fin - x.ini) / fSpan >= 0.05 && (
+                    {(x.fin - x.ini) / fSpan >= 0.08 && (
                       <div className="hidden sm:block">
                         <div className="text-[11px] font-bold leading-tight tabular-nums">{hhmm(x.ini)}</div>
                         <div className="text-xs font-semibold leading-tight truncate">{x.b.titulo}</div>
@@ -4409,7 +4530,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
                 <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleSinHorario(o)}>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <AreaIcon area={o.categoria} size={12} />
-                    <span className="text-[11px] font-medium" style={{ color: getAreaColor(o.categoria) }}>
+                    <span className="text-[11px] font-medium" style={{ color: tintaTexto(getAreaColor(o.categoria)) }}>
                       {o.categoria}
                     </span>
                     {o.seccion && (
@@ -4430,13 +4551,13 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
                   </div>
                 </div>
                 {/* Botón para asignar día/hora */}
-                <button
+                {!o.esRecurrente && <button
                   onClick={e => { e.stopPropagation(); setAssigningId(assigningId === o.id ? null : o.id); }}
                   title="Asignar día y hora"
                   className="mt-0.5 p-1 rounded text-neutral-300 hover:text-orange-500 dark:hover:text-orange-400 shrink-0"
                 >
                   <CalendarPlus size={14} />
-                </button>
+                </button>}
                 {assigningId === o.id && (
                   <AssignPopover
                     objetivo={o}
@@ -4466,7 +4587,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
               <div key={g.subarea}>
                 <div className="flex items-center gap-1.5 mb-1">
                   <AreaIcon area={g.area} size={12} />
-                  <span className="text-[11px] font-medium" style={{ color: getAreaColor(g.area) }}>{g.subarea}</span>
+                  <span className="text-[11px] font-medium" style={{ color: tintaTexto(getAreaColor(g.area)) }}>{g.subarea}</span>
                 </div>
                 <div className="space-y-0.5">
                   {g.items.map((o) => (
@@ -4667,7 +4788,7 @@ function BloqueEditForm({ inicial, esCustom, onGuardar, onOcultar, onCancelar, a
           onChange={(e) => setSubText(e.target.value)}
           rows={3}
           placeholder={"Ej:\nRevisar operaciones pendientes\nContestar mails de clientes"}
-          className={`${inputCls} w-full font-mono text-xs`}
+          className={`${inputCls} w-full`}
         />
       </div>
       <CampoAviso avisar={avisar} setAvisar={setAvisar} ant={antAviso} setAnt={setAntAviso} hayHora={!!hora} />
@@ -4675,7 +4796,7 @@ function BloqueEditForm({ inicial, esCustom, onGuardar, onOcultar, onCancelar, a
       <div className="flex gap-1.5">
         <button
           onClick={() => onGuardar(armarCambios())}
-          className="px-3 py-1.5 rounded-md bg-orange-600 text-white text-sm font-medium"
+          className="px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 text-sm font-medium"
         >
           Guardar
         </button>
@@ -4894,7 +5015,7 @@ function EventoForm({ inicial, fechaSugerida, taxonomia, onGuardar, onEliminar, 
           {areaList.map((a) => (
             <button key={a.key} onClick={() => { setCategoria(a.key); setSeccion(""); setSubseccion(""); }}
               className="text-xs px-2 py-1 rounded-md border transition"
-              style={{ color: categoria === a.key ? "#fff" : a.color, background: categoria === a.key ? a.color : "transparent", borderColor: categoria === a.key ? a.color : `${a.color}40` }}>
+              style={{ color: categoria === a.key ? tintaSobre(a.color) : tintaTexto(a.color), background: categoria === a.key ? a.color : "transparent", borderColor: categoria === a.key ? a.color : `${a.color}40` }}>
               {a.key}
             </button>
           ))}
@@ -4955,7 +5076,7 @@ function EventoForm({ inicial, fechaSugerida, taxonomia, onGuardar, onEliminar, 
       </p>
 
       <div className="flex gap-1.5 flex-wrap">
-        <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-sky-600 text-white text-sm font-medium">
+        <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-jade-600 text-white text-sm font-medium">
           {inicial ? "Guardar" : "Agregar evento"}
         </button>
         {onEliminar && (
@@ -5022,7 +5143,7 @@ function GCalRenglonDia({ todoElDia }) {
   const [st, setSt] = useState(() => (api ? api.estado() : null));
   useEffect(() => (api ? api.onCambio(setSt) : undefined), []);
   if (!api || !st || !st.conectado) return null;
-  const ultima = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : null;
+  const ultima = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
   const vieja = !st.ultima || Date.now() - new Date(st.ultima).getTime() > 3 * 3600000;
   return (
     <div className="rounded-2xl px-3.5 py-2.5 bg-white dark:bg-neutral-900 flex items-center gap-2 flex-wrap text-[12px]">
@@ -5064,7 +5185,9 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
   const totalSubtareas = bloque.subtareas.length + violetTareas.length;
   const hechas = bloque.subtareas.filter((s) => isChecked(s.id)).length + violetTareas.filter((t) => isChecked(t.id)).length;
   const todasHechas = tieneSubtareas && totalSubtareas > 0 && hechas === totalSubtareas;
-  const tachado = yaPaso || todasHechas || !!hecho;
+  // Tachado = HECHO. Lo que sólo ya pasó se atenúa: antes las dos cosas se veían
+  // iguales y no se sabía qué había quedado sin hacer.
+  const tachado = todasHechas || !!hecho;
 
   if (editando && onEditar) {
     return (
@@ -5088,12 +5211,14 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
           ? "ring-2 ring-jade-600 dark:ring-jade-300 bg-white dark:bg-neutral-900 shadow-sm"
           : tachado
           ? "bg-white/60 dark:bg-neutral-900/50 opacity-60"
+          : yaPaso
+          ? "bg-white/70 dark:bg-neutral-900/60 opacity-80"
           : "bg-white dark:bg-neutral-900"
       }`}
     >
       <div
         onClick={() => tieneSubtareas && setExpandido(!expandido)}
-        className={`w-full p-3.5 text-left flex items-start gap-3 ${tieneSubtareas ? "cursor-pointer" : "cursor-default"}`}
+        className={`jarvis-bloque w-full p-3.5 text-left flex items-start gap-3 ${tieneSubtareas ? "cursor-pointer" : "cursor-default"}`}
       >
         <div className="w-1 self-stretch rounded-full shrink-0" style={{ background: color }} />
 
@@ -5113,7 +5238,7 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
             que de verdad se lee. ABAJO: duración, área y contexto, en chico. */}
         <div className="flex-1 min-w-0 self-center">
           <div className="flex items-baseline gap-2.5 min-w-0">
-            <span className={`text-sm font-mono font-medium shrink-0 ${tachado ? "line-through" : ""}`} style={{ color }}>
+            <span className={`text-sm font-mono font-medium shrink-0 ${tachado ? "line-through" : ""}`} style={{ color: tintaTexto(color) }}>
               {bloque.hora}
             </span>
             <span className={`font-medium leading-snug min-w-0 ${tachado ? "line-through text-neutral-400" : "text-neutral-900 dark:text-neutral-100"}`}>
@@ -5537,14 +5662,16 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
 
   return (
     <div className="space-y-4">
-      <div className="flex items-baseline justify-between flex-wrap gap-2">
-        <h2 className="font-serif text-4xl font-extrabold tracking-tight">Semana</h2>
-        <div className="flex items-center gap-3">
-          <p className="text-xs text-neutral-500">
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div className="min-w-0 flex-1 basis-[280px]">
+          <h2 className="font-serif text-4xl font-extrabold tracking-tight">Semana</h2>
+          <p className="text-xs text-neutral-500 mt-1">
             {editMode
               ? "Click en un bloque → concretar qué hacés esa franja ESTA semana · click en una celda vacía → crear actividad de ese día. Rutina no se toca."
               : `★ = objetivo o actividad propia: pisa la rutina sin borrarla de su pestaña. ${punteroFino ? "Arrastrá" : "Tocá"} los objetivos sin fecha del checklist de abajo para agendarlos. Click → detalle del día.`}
           </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
           {onReiniciarSemana && (
             <button
               onClick={() => {
@@ -5569,7 +5696,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
               onClick={() => { setEditMode(!editMode); setEditando(null); setCreando(null); }}
               className={`text-xs px-2.5 py-1.5 rounded-md border flex items-center gap-1.5 transition-colors ${
                 editMode
-                  ? "bg-orange-600 text-white border-orange-600"
+                  ? "bg-amber-500 text-neutral-950 border-orange-600"
                   : "border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-orange-600 hover:border-orange-300"
               }`}
             >
@@ -5703,7 +5830,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
               <button
                 key={d.key}
                 onClick={() => setDiaMobile(d.key)}
-                className={`flex flex-col items-center px-3 py-1.5 rounded-lg shrink-0 min-w-[52px] transition-colors ${
+                className={`flex flex-col items-center px-0 py-1.5 rounded-lg flex-1 min-w-0 transition-colors ${
                   sel ? "bg-amber-500 text-neutral-950"
                   : hoy ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
                   : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
@@ -5751,7 +5878,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                     {((diasData.find((x) => x.dia.key === d.key) || {}).gcalTodoElDia || []).map((e) => (
                       <div key={e.id} className="truncate text-left font-normal mt-0.5"
                         title={`${e.titulo} · todo el día · Google Calendar${e.calendario ? " · " + e.calendario : ""}`}
-                        style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), borderRadius: 3, padding: "0 4px", fontSize: 9, lineHeight: "14px" }}>
+                        style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), borderRadius: 3, padding: "0 4px", fontSize: 11, lineHeight: "15px" }}>
                         {e.titulo}
                       </div>
                     ))}
@@ -5870,7 +5997,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                           // el fantasma se vea entero aunque pase de largo.
                           overflow: enResize ? "visible" : "hidden",
                           zIndex: enResize ? 20 : undefined,
-                          fontSize: rowSpan <= 3 ? 9 : 11,
+                          fontSize: rowSpan <= 3 ? 10 : 11,
                           lineHeight: rowSpan <= 3 ? "13px" : 1.2,
                         }}
                         title={
@@ -5919,7 +6046,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                             <ul style={{ margin: "1px 0 2px", padding: 0, listStyle: "none" }}>
                               {bloque.objetivosAcoplados.map((oa) => (
                                 <li key={oa.id} className="truncate" title={oa.titulo}
-                                  style={{ color: "inherit", fontSize: rowSpan <= 8 ? 9 : 10, lineHeight: "12px", fontWeight: 500 }}>
+                                  style={{ color: "inherit", fontSize: rowSpan <= 8 ? 10 : 11, lineHeight: "13px", fontWeight: 500 }}>
                                   ◆ {oa.titulo}
                                 </li>
                               ))}
@@ -5929,7 +6056,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                             <div
                               className="truncate"
                               title={contexto}
-                              style={{ color: "inherit", opacity: 0.8, fontSize: rowSpan <= 8 ? 8 : 9, lineHeight: "11px", fontStyle: "italic" }}
+                              style={{ color: "inherit", opacity: 0.8, fontSize: rowSpan <= 8 ? 10 : 11, lineHeight: "12px", fontStyle: "italic" }}
                             >
                               {contexto}
                             </div>
@@ -5950,7 +6077,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                   style={{
                                     color: "inherit",
                                     opacity: st.hecha ? 0.5 : 0.85,
-                                    fontSize: 8,
+                                    fontSize: 10,
                                     lineHeight: "10px",
                                     textDecoration: st.hecha ? "line-through" : "none",
                                   }}
@@ -5959,7 +6086,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                 </li>
                               ))}
                               {subsBloque.length > maxSubs && (
-                                <li style={{ color: "inherit", opacity: 0.6, fontSize: 8, lineHeight: "10px" }}>
+                                <li style={{ color: "inherit", opacity: 0.6, fontSize: 10, lineHeight: "12px" }}>
                                   +{subsBloque.length - maxSubs} más
                                 </li>
                               )}
@@ -6015,8 +6142,8 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                     borderRadius: 2,
                                     padding: "1px 3px",
                                     overflow: "hidden",
-                                    fontSize: 9,
-                                    lineHeight: "11px",
+                                    fontSize: 11,
+                                    lineHeight: "13px",
                                     zIndex: 2,
                                   }}
                                 >
@@ -6024,7 +6151,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                     {sim.tipo !== "gcal" && areaObsoleta(sim.area) ? "⚠ " : ""}{simObj ? "★ " : ""}{simTitulo}
                                   </div>
                                   {alto >= 26 && (
-                                    <div className="truncate" style={{ color: "inherit", opacity: 0.8, fontSize: 8, lineHeight: "10px" }}>
+                                    <div className="truncate" style={{ color: "inherit", opacity: 0.8, fontSize: 10, lineHeight: "12px" }}>
                                       {sim.hora}{sim.subarea && sim.subarea !== simTitulo ? ` · ${sim.subarea}` : ""}
                                     </div>
                                   )}
@@ -6109,7 +6236,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
       {/* Franja "Sin horario": tareas del día con día asignado pero sin hora, agrupadas por subárea */}
       <div>
         <div className="text-[11px] uppercase tracking-wide text-neutral-500 font-medium mb-2">Sin horario fijo — por día y subárea</div>
-        <div className="jarvis-7col grid gap-2" style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+        <div className="jarvis-7col grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
           {diasOrdenados.map((d) => {
             const grupos = agruparPorSubarea(pendientesDelDia(d.key, objetivos).filter((o) => areaVisible(itemArea(o))));
             const isToday = d.key === currentDay;
@@ -6128,13 +6255,12 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                     return (
                       <span
                         key={g.subarea}
-                        className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full"
-                        style={{ background: `${colorDeSeccion(g.area, g.subarea)}15`, color: colorDeSeccion(g.area, g.subarea) }}
+                        className="block w-full text-[11px] leading-snug px-2 py-1 rounded-md break-words"
+                        style={{ background: `${colorDeSeccion(g.area, g.subarea)}15`, color: tintaTexto(colorDeSeccion(g.area, g.subarea)) }}
                         title={titulos.length ? `${g.subarea}\n· ${titulos.join("\n· ")}` : g.subarea}
                       >
-                        <AreaIcon area={g.area} size={9} />
-                        {g.subarea}
-                        {titulos.length === 1 && <span className="opacity-70">— {titulos[0]}</span>}
+                        <b className="font-semibold">{g.subarea}</b>
+                        {titulos.length === 1 && <span> — {titulos[0]}</span>}
                         {g.items.length > 1 ? ` ·${g.items.length}` : ""}
                       </span>
                     );
@@ -6157,7 +6283,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
             No hay objetivos sin fecha esta semana. Los objetivos que crees sin día ni hora van a aparecer acá.
           </div>
         ) : (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="jarvis-libre flex flex-wrap gap-1.5">
             {libres.map((o) => {
               const color = colorDeSeccion(o.categoria, o.seccion);
               const titulo = itemTitulo(o) || o.tarea || o.subseccion || o.seccion || "(sin título)";
@@ -6178,11 +6304,11 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                     onClick={(e) => e.stopPropagation()}
                     className="w-3 h-3 accent-amber-500 cursor-pointer"
                   />
-                  <span className="text-neutral-400 dark:text-neutral-600 leading-none" style={{ fontSize: 9 }}>
+                  <span className="text-neutral-400 dark:text-neutral-600 leading-none" style={{ fontSize: 11 }}>
                     {punteroFino ? "⠿" : "＋"}
                   </span>
                   <span
-                    style={{ color }}
+                    style={{ color: tintaTexto(color) }}
                     onClick={() => { if (!punteroFino && asignarObjetivo) setAsignandoLibre(asignandoLibre === o.id ? null : o.id); }}
                   >
                     {o.seccion && o.seccion !== titulo ? `${o.seccion} — ` : ""}{titulo}
@@ -6500,7 +6626,7 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
         onClick={() => abrirNuevo(c, se, su)}
         title={titulo}
         className={`shrink-0 inline-flex items-center justify-center w-5 h-5 rounded-md border transition-colors ${abierto ? "text-neutral-950" : ""}`}
-        style={{ borderColor: `${color}55`, background: abierto ? color : `${color}12`, color: abierto ? "#0d0b07" : color }}
+        style={{ borderColor: `${color}55`, background: abierto ? color : `${color}12`, color: abierto ? "#0d0b07" : tintaTexto(color) }}
       >
         <Plus size={12} />
       </button>
@@ -6554,7 +6680,7 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
               </div>
             )}
             <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[10px] text-neutral-400">
-              <span className="px-1.5 py-0.5 rounded-full inline-flex items-center gap-1" style={{ background: `${color}18`, color }}>
+              <span className="px-1.5 py-0.5 rounded-full inline-flex items-center gap-1" style={{ background: `${color}18`, color: tintaTexto(color) }}>
                 <RefreshCw size={9} /> {o.recurrencia === "mensual" ? "una vez al mes" : "una vez por semana"}
               </span>
               {dia && <span>{dia.full}</span>}
@@ -6625,7 +6751,7 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
             onClick={() => { setMostrarForm(!mostrarForm); setEditando(null); }}
             className="px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 text-sm font-medium flex items-center gap-1.5"
           >
-            <Plus size={14} />
+            {mostrarForm ? <X size={14} /> : <Plus size={14} />}
             {mostrarForm ? "Cancelar" : "Nuevo objetivo"}
           </button>
         </div>
@@ -6686,7 +6812,7 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
                 <span
                   key={o.id}
                   className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full"
-                  style={{ background: `${getAreaColor(o.area)}12`, color: getAreaColor(o.area) }}
+                  style={{ background: `${getAreaColor(o.area)}12`, color: tintaTexto(getAreaColor(o.area)) }}
                 >
                   {o.titulo} · <b>{pct}%</b>
                 </span>
@@ -7111,7 +7237,7 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
                   <div key={sec.nombre} className={`p-3.5 ${nSec === 0 ? "opacity-60" : ""}`}>
                     <div className="text-[11px] uppercase tracking-wide mb-2 font-medium flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full shrink-0" style={{ background: sec.color }} />
-                      <span style={{ color: sec.color }}>{sec.nombre}</span>
+                      <span style={{ color: tintaTexto(sec.color) }}>{sec.nombre}</span>
                       {nSec === 0 && <span className="text-neutral-300 dark:text-neutral-700 normal-case tracking-normal">— vacía</span>}
                       {botonMas(a.area, sec.nombre, "", sec.color, `Nuevo objetivo en ${a.area} › ${sec.nombre}`)}
                     </div>
@@ -7346,8 +7472,8 @@ function ObjetivoItem({ objetivo, editando, onEdit, onActualizar, onEliminar, on
   }
 
   return (
-    <div className={`group flex items-start gap-2.5 py-1 px-1.5 rounded hover:bg-neutral-50 dark:hover:bg-neutral-900 ${o.completado ? "opacity-60" : ""}`}>
-      <button onClick={onToggle} className="mt-0.5 shrink-0">
+    <div className={`jarvis-fila-obj group flex items-start gap-2.5 py-1 px-1.5 rounded hover:bg-neutral-50 dark:hover:bg-neutral-900 ${o.completado ? "opacity-60" : ""}`}>
+      <button onClick={onToggle} className="mt-0.5 shrink-0" title={o.completado ? "Volver a pendiente" : "Marcar como cumplido"} aria-label={o.completado ? "Volver a pendiente" : "Marcar como cumplido"}>
         {o.completado ? (
           <CircleCheck size={16} className="text-green-600" />
         ) : (
@@ -7392,7 +7518,7 @@ function ObjetivoItem({ objetivo, editando, onEdit, onActualizar, onEliminar, on
               <RefreshCw size={9} /> día {parseInt(String(o.fecha_mes).slice(8, 10), 10)} c/mes
             </span>
           )}
-          {o.lp_id && (
+          {o.lp_id && (lpObjetivos || []).some((x) => x.id === o.lp_id) && (
             <span className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-0.5" title="Vinculado a un objetivo de Largo plazo — al completarlo avanza su hito">
               <Trophy size={9} /> {((lpObjetivos || []).find((x) => x.id === o.lp_id)?.titulo) || "Largo plazo"}
             </span>
@@ -7599,7 +7725,7 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
               onClick={() => { setCategoria(a.key); setSeccion(""); setSubseccion(""); }}
               className="text-xs px-2 py-1 rounded-md border transition"
               style={{
-                color: categoria === a.key ? "#fff" : a.color,
+                color: categoria === a.key ? tintaSobre(a.color) : tintaTexto(a.color),
                 background: categoria === a.key ? a.color : "transparent",
                 borderColor: categoria === a.key ? a.color : `${a.color}40`,
               }}
@@ -7777,9 +7903,9 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
               onClick={() => setPrioridad(k)}
               className="text-xs px-2.5 py-1 rounded-md border transition"
               style={{
-                color: prioridad === k ? "#fff" : p.color,
+                color: prioridad === k ? p.bg : p.color,
                 background: prioridad === k ? p.color : "transparent",
-                borderColor: p.color + "60",
+                borderColor: p.color,
               }}
             >
               {p.label}
@@ -7801,7 +7927,7 @@ function ObjetivoForm({ inicial, onGuardar, onCancelar, seccionesPorCategoria, s
               onClick={() => setRecurrencia(k)}
               className={`text-xs px-2.5 py-1 rounded-md border transition ${
                 recurrencia === k
-                  ? "bg-orange-600 text-white border-orange-600"
+                  ? "bg-amber-500 text-neutral-950 border-orange-600"
                   : "text-orange-700 dark:text-orange-400 border-orange-300 dark:border-orange-800"
               }`}
             >
@@ -8534,7 +8660,7 @@ function JarvisVozBoton({ agregarEvento, taxonomia, esMobile, objetivos, lpModel
                         )}
                         {(!p.tipo || p.tipo === "evento") && <div className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">{cuando(p)}{p.hora ? " · con aviso 🔔" : ""}</div>}
                         <div className="flex gap-2 mt-2">
-                          <button onClick={() => confirmar(it)} className={"px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1 " + (p.tipo === "borrar" ? "bg-red-600 text-white" : "bg-[#C9A227] text-neutral-950")}>{p.tipo === "borrar" ? <><X size={13} /> Borrar</> : <><Check size={13} /> Confirmar</>}</button>
+                          <button onClick={() => confirmar(it)} className={"px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1 " + (p.tipo === "borrar" ? "bg-laca-600 text-white" : "bg-[#C9A227] text-neutral-950")}>{p.tipo === "borrar" ? <><X size={13} /> Borrar</> : <><Check size={13} /> Confirmar</>}</button>
                           {(!p.tipo || p.tipo === "evento") && <button onClick={() => setEditando(it.id)} className="px-3 py-1.5 rounded-md text-xs border border-neutral-300 dark:border-neutral-700 flex items-center gap-1"><Pencil size={12} /> Editar</button>}
                           <button onClick={() => quitar(it, "descartado")} className="px-3 py-1.5 rounded-md text-xs text-neutral-500 hover:text-red-500">Descartar</button>
                         </div>
@@ -8551,7 +8677,7 @@ function JarvisVozBoton({ agregarEvento, taxonomia, esMobile, objetivos, lpModel
             <div className="flex items-center gap-2 px-3 pt-2 border-t border-amber-200/60 dark:border-amber-900/40"
               style={{ paddingBottom: "calc(12px + env(safe-area-inset-bottom))" }}>
               <button onClick={tocarMic} aria-label={fase === "grabando" ? "Terminar y mandar" : "Grabar un audio"}
-                className={btnMic + " " + (fase === "grabando" ? "bg-red-600 text-white animate-pulse" : "bg-[#C9A227] text-neutral-950")}>
+                className={btnMic + " " + (fase === "grabando" ? "bg-laca-600 text-white animate-pulse" : "bg-[#C9A227] text-neutral-950")}>
                 {fase === "pensando" ? <RefreshCw size={18} className="animate-spin" /> :
                   fase === "grabando" ? <span className="text-xs font-bold tabular-nums">{seg}s</span> : <Mic size={20} />}
               </button>
@@ -8637,7 +8763,7 @@ function PanelAvisosAppCerrada() {
 
       {P.instalada && !P.instalada() && /Android|iPhone|iPad/i.test(navigator.userAgent) && (
         <p className="text-[11px] mb-3 leading-snug rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 px-3 py-2">
-          Jarvis está abierto <b>como página</b>, no como app. Para que los avisos funcionen: abrilo en <b>Chrome</b>
+          Jarvis está abierto <b>como página</b>, no como app. Para que los avisos funcionen: abrilo en <b>Chrome</b>{" "}
           (menú ⋮ › “Abrir en Chrome” si estás dentro de WhatsApp), después menú ⋮ › <b>Instalar app</b> (o “Agregar a pantalla
           principal”), y entrá siempre desde ese ícono.
         </p>
@@ -8660,7 +8786,7 @@ function PanelAvisosAppCerrada() {
           <div className="flex gap-2 flex-wrap">
             <button disabled={ocupado || !hayUrl}
               onClick={() => hacer(P.probar, (r) => `Enviado a ${r.enviados} aparato${r.enviados === 1 ? "" : "s"}. Cierre la app: tiene que llegar en segundos.`)}
-              className={btn + " bg-amber-600 text-white hover:bg-amber-700"}>
+              className={btn + " bg-amber-500 text-neutral-950 hover:bg-amber-700"}>
               Mandar un aviso de prueba
             </button>
             <button disabled={ocupado}
@@ -8673,7 +8799,7 @@ function PanelAvisosAppCerrada() {
       ) : (
         <button disabled={ocupado}
           onClick={() => hacer(P.activar, "Activado. Desde ahora los avisos 🔔 le llegan con la app cerrada.")}
-          className={btn + " bg-amber-600 text-white hover:bg-amber-700"}>
+          className={btn + " bg-amber-500 text-neutral-950 hover:bg-amber-700"}>
           {ocupado ? "Activando…" : "Activar en este aparato"}
         </button>
       )}
@@ -8779,7 +8905,7 @@ function PanelDiagnosticoAvisos() {
           <div className="flex gap-1.5 flex-wrap">
             <button
               onClick={() => { const h = N.probarEn(1); setTick((x) => x + 1); alert("Listo: dejé un aviso de prueba para las " + h + ".\n\nDejá esta pantalla abierta un minuto. Si suena, los avisos funcionan y el problema era que la app estaba cerrada a la hora del aviso.\n\nSi NO suena, avisame y miramos el permiso del sistema operativo."); }}
-              className="text-[11px] px-2.5 py-1.5 rounded-md bg-amber-600 text-white font-medium"
+              className="text-[11px] px-2.5 py-1.5 rounded-md bg-amber-500 text-neutral-950 font-medium"
             >
               Probar en 1 minuto
             </button>
@@ -8908,9 +9034,9 @@ function Recordatorios({ objetivos, feedback, setFeedback }) {
             <h3 className="font-medium text-sm">Notificaciones del navegador</h3>
           </div>
           <p className="text-[11px] text-neutral-500 mb-3 leading-snug">
-            Usted elige actividad por actividad: el casillero <b>“Avisarme antes de que empiece”</b>
+            Usted elige actividad por actividad: el casillero <b>“Avisarme antes de que empiece”</b>{" "}
             dentro del formulario que crea la actividad, o la campanita 🔔 al lado de cualquier
-            actividad ya creada. Lo de la rutina avisa <b>todas las semanas</b> ese día a esa hora; un
+            actividad ya creada. Lo de la rutina avisa <b>todas las semanas</b> ese día a esa hora; un{" "}
             <b>evento</b> avisa <b>una sola vez</b>, el día de su fecha.
           </p>
           <p className="text-[11px] text-neutral-500 mb-3 leading-snug">
@@ -8926,7 +9052,7 @@ function Recordatorios({ objetivos, feedback, setFeedback }) {
             <div className="space-y-2">
               <button
                 onClick={() => window.JarvisNotif.pedirPermiso().then(() => setNotifTick((t) => t + 1))}
-                className="px-3 py-1.5 rounded-md text-xs font-medium bg-amber-600 text-white hover:bg-amber-700"
+                className="px-3 py-1.5 rounded-md text-xs font-medium bg-amber-500 text-neutral-950 hover:bg-amber-700"
               >
                 Permitir notificaciones en este aparato
               </button>
@@ -9043,7 +9169,7 @@ function Recordatorios({ objetivos, feedback, setFeedback }) {
           <button
             onClick={() => setCanalConfig({ ...canalConfig, tipo: "whatsapp" })}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              canalConfig.tipo === "whatsapp" ? "bg-emerald-600 text-white" : "bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800"
+              canalConfig.tipo === "whatsapp" ? "bg-jade-600 text-white" : "bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800"
             }`}
           >
             WhatsApp
@@ -9051,7 +9177,7 @@ function Recordatorios({ objetivos, feedback, setFeedback }) {
           <button
             onClick={() => setCanalConfig({ ...canalConfig, tipo: "telegram" })}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
-              canalConfig.tipo === "telegram" ? "bg-emerald-600 text-white" : "bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800"
+              canalConfig.tipo === "telegram" ? "bg-jade-600 text-white" : "bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800"
             }`}
           >
             Telegram
@@ -9153,7 +9279,7 @@ function Recordatorios({ objetivos, feedback, setFeedback }) {
                 <div className="flex gap-1.5 mt-3 flex-wrap">
                   <button
                     onClick={() => sendTo(o)}
-                    className="text-xs px-2 py-1 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 flex items-center gap-1"
+                    className="text-xs px-2 py-1 rounded-md bg-jade-600 text-white hover:bg-emerald-700 flex items-center gap-1"
                   >
                     <Bell size={11} /> Enviar
                   </button>
@@ -9657,7 +9783,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
                   <span className={`text-sm ${done ? "line-through text-neutral-400" : "text-neutral-800 dark:text-neutral-200"}`}>
                     {r.tarea || r.titulo || r.seccion}
                   </span>
-                  <span className="ml-1.5 text-[10px]" style={{ color: getAreaColor(r.categoria) }}>
+                  <span className="ml-1.5 text-[10px]" style={{ color: tintaTexto(getAreaColor(r.categoria)) }}>
                     {r.seccion || r.categoria}{r.subseccion ? ` › ${r.subseccion}` : ""}
                   </span>
                   {r.frecuencia === "mensual" && r.dia_mes && (
@@ -9667,7 +9793,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
                     <span className="ml-1.5 text-[10px] text-neutral-400">{DIAS.find((d) => d.key === r.dia_semana)?.es}{r.hora ? ` · ${r.hora}` : ""}</span>
                   )}
                   {r.prioridad && r.prioridad !== "no-olvides" && prio && (
-                    <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded" style={{ color: prio.color, background: `${prio.color}18` }}>{prio.label}</span>
+                    <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded" style={{ color: prio.color, background: prio.bg }}>{prio.label}</span>
                   )}
                   {r.descripcion && (
                     <div className="text-[11px] text-neutral-500 italic mt-0.5">{r.descripcion}</div>
@@ -9711,13 +9837,13 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
           <RefreshCw size={15} className="text-orange-600" />
           <h3 className="font-medium text-sm">Recurrentes</h3>
           <span className="text-[11px] text-neutral-500">
-            mes {mo} · semana {wk.split("-")[1]}
+            {now.toLocaleDateString("es-AR", { month: "long" })}
             {pendMes + pendSem > 0 ? ` · ${pendMes + pendSem} pendientes` : " · todo al día ✓"}
           </span>
         </div>
         <button onClick={() => { if (showForm) cerrarForm(); else { setNuevo(emptyForm); setSubText(""); setAvisar(false); setAntAviso(null); setEditId(null); setShowForm(true); } }}
           className="text-xs px-2.5 py-1 rounded-md border border-orange-300 dark:border-orange-800 text-orange-700 dark:text-orange-300 hover:bg-orange-100/50 flex items-center gap-1">
-          <Plus size={11} /> {showForm ? "Cancelar" : "Nueva recurrente"}
+          {showForm ? <X size={11} /> : <Plus size={11} />} {showForm ? "Cancelar" : "Nueva recurrente"}
         </button>
       </div>
 
@@ -9732,7 +9858,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
             <div className="flex flex-wrap gap-1">
               {areaList.map((a) => (
                 <button key={a.key} onClick={() => setNuevo({ ...nuevo, categoria: a.key, seccion: "", subseccion: "" })} className="text-xs px-2 py-1 rounded-md border transition"
-                  style={{ color: nuevo.categoria === a.key ? "#fff" : a.color, background: nuevo.categoria === a.key ? a.color : "transparent", borderColor: nuevo.categoria === a.key ? a.color : `${a.color}40` }}>
+                  style={{ color: nuevo.categoria === a.key ? tintaSobre(a.color) : tintaTexto(a.color), background: nuevo.categoria === a.key ? a.color : "transparent", borderColor: nuevo.categoria === a.key ? a.color : `${a.color}40` }}>
                   {a.key}
                 </button>
               ))}
@@ -9820,7 +9946,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
             <div className="flex gap-1 flex-wrap">
               {Object.entries(PRIORIDADES).map(([k, p]) => (
                 <button key={k} onClick={() => setNuevo({ ...nuevo, prioridad: k })} className="text-xs px-2.5 py-1 rounded-md border transition"
-                  style={{ color: nuevo.prioridad === k ? "#fff" : p.color, background: nuevo.prioridad === k ? p.color : "transparent", borderColor: p.color + "60" }}>
+                  style={{ color: nuevo.prioridad === k ? p.bg : p.color, background: nuevo.prioridad === k ? p.color : "transparent", borderColor: p.color }}>
                   {p.label}
                 </button>
               ))}
@@ -9828,7 +9954,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
           </div>
 
           <div className="flex gap-2 pt-1">
-            <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-orange-600 text-white text-sm font-medium">{editId ? "Guardar" : "Agregar"}</button>
+            <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 text-sm font-medium">{editId ? "Guardar" : "Agregar"}</button>
             <button onClick={cerrarForm} className="px-3 py-1.5 rounded-md border border-neutral-200 dark:border-neutral-800 text-sm">Cancelar</button>
           </div>
 
@@ -9867,7 +9993,9 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
 
   const diasInfo = useMemo(() => {
     return DIAS.map((d, i) => {
-      const agenda = buildDayAgenda(d.key, objetivos);
+      // Con la fecha y la semana: antes no contaba los eventos ni lo de esta semana,
+      // y las horas no coincidían con las de Mi día.
+      const agenda = buildDayAgenda(d.key, objetivos, semanaKeyDe(now), weekDates[i] ? fechaISOde(weekDates[i]) : null, { gcal: true });
       const minutos = agenda.reduce((acc, b) => acc + b.duracion, 0);
       const asignados = pendientes.filter((o) => o.dia === d.key);
       return { dia: d, fecha: weekDates[i], minutos, asignados, bloques: agenda.length };
@@ -9957,7 +10085,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
     >
       <div className="flex items-start justify-between gap-1">
         <div className="min-w-0 flex-1">
-          <div className="text-[10px] font-medium flex items-center gap-1" style={{ color: getAreaColor(o.categoria) }}>
+          <div className="text-[10px] font-medium flex items-center gap-1" style={{ color: tintaTexto(getAreaColor(o.categoria)) }}>
             <AreaIcon area={o.categoria} size={10} /> {o.seccion || o.categoria}
             {o.prioridad === "urgente" && <Flame size={10} className="text-red-500" />}
           </div>
@@ -10036,9 +10164,9 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
       {vistaOrg === "mes" ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <button onClick={() => { setMesOffset(mesOffset - 1); setDetKey(null); }} className="p-1.5 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-900"><ChevronRight size={16} className="rotate-180" /></button>
-            <div className="font-serif text-xl font-bold capitalize">{mesLabel}</div>
-            <button onClick={() => { setMesOffset(mesOffset + 1); setDetKey(null); }} className="p-1.5 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-900"><ChevronRight size={16} /></button>
+            <button onClick={() => { setMesOffset(mesOffset - 1); setDetKey(null); }} title="Mes anterior" aria-label="Mes anterior" className="p-1.5 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-900"><ChevronRight size={16} className="rotate-180" /></button>
+            <div className="font-serif text-xl font-bold first-letter:uppercase">{mesLabel}</div>
+            <button onClick={() => { setMesOffset(mesOffset + 1); setDetKey(null); }} title="Mes siguiente" aria-label="Mes siguiente" className="p-1.5 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-900"><ChevronRight size={16} /></button>
           </div>
 
           <div className="rounded-2xl border border-neutral-200/70 dark:border-neutral-800/80 overflow-hidden bg-white dark:bg-neutral-900">
@@ -10072,10 +10200,10 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
                             <div
                               key={it.id}
                               className="text-[9px] leading-tight px-1 py-0.5 rounded truncate"
-                              style={{ background: `${cIt}18`, color: cIt }}
+                              style={{ background: `${cIt}18`, color: tintaTexto(cIt) }}
                               title={`${[itemArea(it), itemSubarea(it)].filter(Boolean).join(" › ")}\n${itemTitulo(it)}${it.hora ? ` · ${it.hora}` : ""}`}
                             >
-                              {it.hora ? <span className="font-mono opacity-70">{it.hora} </span> : null}
+                              {it.hora ? <span className="hidden sm:inline font-mono opacity-80">{it.hora} </span> : null}
                               {itemTitulo(it)}
                             </div>
                           );
@@ -10097,7 +10225,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
             return (
               <div className="rounded-2xl border border-neutral-200/70 dark:border-neutral-800/80 bg-white dark:bg-neutral-900 p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <h4 className="font-medium text-sm capitalize">{date.toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}</h4>
+                  <h4 className="font-medium text-sm first-letter:uppercase">{date.toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" })}</h4>
                   {inCurrentWeek && (
                     <button onClick={() => { setSelectedDay(wkd); setTab("dia"); }} className="text-xs px-2.5 py-1 rounded-md border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-900">Ver en Mi día →</button>
                   )}
@@ -10109,7 +10237,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
                     {items.map((o) => (
                       <div key={o.id} className="flex items-center gap-2 text-sm">
                         <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: getAreaColor(o.categoria) }} />
-                        <span className="text-[11px]" style={{ color: getAreaColor(o.categoria) }}>{o.seccion || o.categoria}</span>
+                        <span className="text-[11px]" style={{ color: tintaTexto(getAreaColor(o.categoria)) }}>{o.seccion || o.categoria}</span>
                         <span className="text-neutral-300">›</span>
                         <span className="font-medium">{itemTitulo(o)}</span>
                         {o.hora && <span className="text-[10px] text-neutral-400 font-mono ml-auto">{o.hora}</span>}
@@ -10145,7 +10273,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
           })()}
         </div>
       ) : (
-        <div className="grid gap-4" style={{ gridTemplateColumns: "minmax(230px, 300px) 1fr" }}>
+        <div className="grid gap-4 grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)]">
           <div onDragOver={(e) => e.preventDefault()} onDrop={onDropPool} className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50/50 dark:bg-neutral-900/30 p-3 self-start">
             <div className="flex items-center gap-1.5 mb-2">
               <ClipboardList size={14} className="text-neutral-500" />
@@ -10156,7 +10284,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
               <button onClick={() => setFiltroCat(null)} className={`text-[10px] px-1.5 py-0.5 rounded-full border ${!filtroCat ? "bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 border-transparent" : "border-neutral-200 dark:border-neutral-700 text-neutral-500"}`}>Todas</button>
               {areaList.filter((a) => pendientes.some((o) => !o.dia && o.categoria === a.key)).map((a) => (
                 <button key={a.key} onClick={() => setFiltroCat(filtroCat === a.key ? null : a.key)} className="text-[10px] px-1.5 py-0.5 rounded-full border"
-                  style={{ color: filtroCat === a.key ? "#fff" : a.color, background: filtroCat === a.key ? a.color : `${a.color}12`, borderColor: filtroCat === a.key ? a.color : "transparent" }}>
+                  style={{ color: filtroCat === a.key ? tintaSobre(a.color) : tintaTexto(a.color), background: filtroCat === a.key ? a.color : `${a.color}12`, borderColor: filtroCat === a.key ? a.color : "transparent" }}>
                   {a.key}
                 </button>
               ))}
@@ -10167,7 +10295,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
             </div>
           </div>
 
-          <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))" }}>
+          <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
             {diasInfo.map(({ dia, fecha, minutos, asignados, bloques }) => {
               const esHoy = dia.key === currentDay;
               const horas = Math.floor(minutos / 60);
@@ -10180,14 +10308,14 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
                       {dia.es} {fecha.getDate()}
                       {esHoy && <span className="ml-1 text-[9px] font-normal">hoy</span>}
                     </div>
-                    <div className="text-[10px] text-neutral-400">{bloques} bloques · {horas}{mins ? `:${String(mins).padStart(2, "0")}` : ""}hs</div>
+                    <div className="text-[10px] text-neutral-400">{bloques} {bloques === 1 ? "bloque" : "bloques"} · {horas}{mins ? `:${String(mins).padStart(2, "0")}` : ""}hs</div>
                     <div className="h-1 mt-1 rounded-full bg-neutral-100 dark:bg-neutral-900 overflow-hidden">
-                      <div className="h-full rounded-full" style={{ width: `${cargaPct}%`, background: cargaPct > 85 ? "#E24B4A" : cargaPct > 60 ? "#EF9F27" : "#5DCAA5" }} />
+                      <div className="h-full rounded-full" style={{ width: `${cargaPct}%`, background: cargaPct > 85 ? "#C0412F" : cargaPct > 60 ? "#E6B54A" : "#4FA97F" }} />
                     </div>
                   </button>
                   <div className="space-y-1.5 flex-1 min-h-[60px]">
                     {asignados.map((o) => <TarjetaObjetivo key={o.id} o={o} enDia={true} />)}
-                    {asignados.length === 0 && <div className="text-[10px] text-neutral-300 dark:text-neutral-700 italic text-center pt-4">soltar acá</div>}
+                    {asignados.length === 0 && <div className="text-[10px] text-neutral-300 dark:text-neutral-700 text-center pt-4">sin objetivos</div>}
                   </div>
                 </div>
               );
@@ -10285,7 +10413,7 @@ function TareaRutinaForm({ inicial, onGuardar, onCancelar, onEliminar, objetivos
         <div className="flex flex-wrap gap-1">
           {areaList.map((a) => (
             <button key={a.key} onClick={() => { setCategoria(a.key); setSeccion(""); setSubseccion(""); }} className="text-xs px-2 py-1 rounded-md border transition"
-              style={{ color: categoria === a.key ? "#fff" : a.color, background: categoria === a.key ? a.color : "transparent", borderColor: categoria === a.key ? a.color : `${a.color}40` }}>
+              style={{ color: categoria === a.key ? tintaSobre(a.color) : tintaTexto(a.color), background: categoria === a.key ? a.color : "transparent", borderColor: categoria === a.key ? a.color : `${a.color}40` }}>
               {a.key}
             </button>
           ))}
@@ -10372,11 +10500,11 @@ function TareaRutinaForm({ inicial, onGuardar, onCancelar, onEliminar, objetivos
 
       <div>
         <label className="text-[11px] text-neutral-500 block mb-0.5">Tareas de la actividad <span className="text-neutral-400">(una por línea — checklist dentro del bloque)</span></label>
-        <textarea value={subText} onChange={(e) => setSubText(e.target.value)} rows={2} className={`${inputCls} w-full font-mono text-xs`} />
+        <textarea value={subText} onChange={(e) => setSubText(e.target.value)} rows={2} className={`${inputCls} w-full`} />
       </div>
 
       <div className="flex gap-1.5">
-        <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-orange-600 text-white text-sm font-medium">Guardar</button>
+        <button onClick={guardar} className="px-3 py-1.5 rounded-md bg-amber-500 text-neutral-950 text-sm font-medium">Guardar</button>
         {onEliminar && (
           <button onClick={onEliminar} className="px-3 py-1.5 rounded-md border border-red-200 dark:border-red-900 text-red-500 text-sm hover:bg-red-50 dark:hover:bg-red-950/30">Eliminar</button>
         )}
@@ -10503,11 +10631,11 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
       </div>
 
       {/* Selector: General + días */}
-      <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
+      <div className="flex flex-wrap gap-1 sm:gap-1.5 pb-1">
         <button
           onClick={() => { setSel("General"); setEditandoId(null); setAddForm(false); }}
           className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all shrink-0 flex items-center gap-1.5 ${
-            esGeneral ? "bg-amber-600 text-white" : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+            esGeneral ? "bg-amber-500 text-neutral-950" : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
           }`}
         >
           <RefreshCw size={13} /> General
@@ -10523,7 +10651,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
               key={d.key}
               onClick={() => { setSel(d.key); setEditandoId(null); setAddForm(false); }}
               title={nCh ? `${nCh} superposición(es) horaria(s) el ${d.full.toLowerCase()}` : undefined}
-              className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all shrink-0 flex items-center gap-1.5 ${
+              className={`px-2 sm:px-3.5 py-2 rounded-lg text-sm font-medium transition-all shrink-0 flex items-center gap-1.5 ${
                 isSelected
                   ? "bg-amber-500 text-neutral-950"
                   : nCh
@@ -10533,9 +10661,9 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                   : "hover:bg-neutral-100 dark:hover:bg-neutral-900 text-neutral-600 dark:text-neutral-400"
               }`}
             >
-              {d.full}
+              <span className="sm:hidden">{d.es}</span><span className="hidden sm:inline">{d.full}</span>
               {nCh > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${isSelected ? "bg-red-600 text-white" : "bg-red-600 text-white"}`}>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${isSelected ? "bg-laca-600 text-white" : "bg-laca-600 text-white"}`}>
                   ⚠ {nCh}
                 </span>
               )}
@@ -10562,7 +10690,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                 </button>
               ))}
               <button onClick={() => { setAddForm(!addForm); setEditandoId(null); }} className="text-xs px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100/50 flex items-center gap-1">
-                <Plus size={11} /> {addForm ? "Cancelar" : "Nueva general"}
+                {addForm ? <X size={11} /> : <Plus size={11} />} {addForm ? "Cancelar" : "Nueva general"}
               </button>
             </div>
           </div>
@@ -10598,7 +10726,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                   <div className="w-1 self-stretch rounded-full shrink-0" style={{ background: color }} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-mono font-medium" style={{ color }}>{g.hora}</span>
+                      <span className="text-sm font-mono font-medium" style={{ color: tintaTexto(color) }}>{g.hora}</span>
                       <span className="text-xs text-neutral-500">{durLabel(g.duracion || 30)}</span>
                       <AreaIcon area={itemArea(g)} size={12} />
                       <span className="text-[10px] text-neutral-400">{itemSubarea(g)}</span>
@@ -10608,7 +10736,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                       {DIAS.filter((d) => (g.dias || []).includes(d.key)).map((d) => {
                         const hv = (g.horarios && g.horarios[d.key]) || {};
                         return (
-                          <span key={d.key} className="text-[9px] px-1.5 py-0.5 rounded text-white" style={{ background: color }}>
+                          <span key={d.key} className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: color, color: tintaSobre(color) }}>
                             {d.es} {hv.hora || g.hora}
                           </span>
                         );
@@ -10640,7 +10768,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                 const muerta = areaObsoleta(area);
                 const c = colorDeBloque(area);
                 return (
-                  <span key={area} className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full" style={{ background: `${c}12`, color: c }}
+                  <span key={area} className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full" style={{ background: `${c}12`, color: tintaTexto(c) }}
                     title={muerta ? `"${area}" ya no existe en tu taxonomía — reclasificá estas actividades` : undefined}>
                     <AreaIcon area={area} size={10} /> {area} · {durLabel(min)}{muerta ? " ⚠" : ""}
                   </span>
@@ -10850,7 +10978,7 @@ function RutinaBase({ now, rutinaTick, rutinaGeneral, agregarRutinaGeneral, edit
                   <div className="w-1 self-stretch rounded-full shrink-0" style={{ background: color }} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-mono font-medium" style={{ color }}>{b.hora}</span>
+                      <span className="text-sm font-mono font-medium" style={{ color: tintaTexto(color) }}>{b.hora}</span>
                       <span className="text-xs text-neutral-400">·</span>
                       <span className="text-xs text-neutral-500">{durLabel(b.duracion)}</span>
                       <AreaIcon area={b.area} size={12} />
@@ -11422,7 +11550,7 @@ function ManijaLP({ onIniciar, titulo, chico }) {
   return (
     <span role="button" tabIndex={-1} aria-label={titulo} title={titulo}
       className="lp-grab select-none shrink-0 leading-none"
-      style={{ color: "var(--text-muted)", fontSize: chico ? 9 : 10, padding: "2px 1px" }}
+      style={{ color: "var(--text-muted)", fontSize: 11, padding: "2px 1px" }}
       onPointerDown={onIniciar}>
       ⋮⋮
     </span>
@@ -11455,10 +11583,10 @@ function LpBotonSolido({ children, onClick, disabled, type }) {
   return (
     <button type={type || "button"} onClick={onClick} disabled={disabled}
       style={{
-        background: disabled ? "var(--col-2)" : "var(--accent)",
-        color: disabled ? "var(--text-muted)" : "var(--on-solid)",
-        border: "none", borderRadius: 8, height: 34, padding: "0 14px",
-        fontSize: 13, fontWeight: 500, cursor: disabled ? "default" : "pointer",
+        background: disabled ? "var(--col-2)" : "var(--solido)",
+        color: disabled ? "var(--text-muted)" : "var(--sobre-solido)",
+        border: "none", borderRadius: 12, minHeight: 36, padding: "0 14px",
+        fontSize: 14, fontWeight: 600, cursor: disabled ? "default" : "pointer",
       }}>
       {children}
     </button>
@@ -11908,7 +12036,7 @@ function OrganizacionEditor({ modelo, aplicar }) {
                   <LpNombre valor={a.nombre} otros={areas.map((x) => x.nombre)} onGuardar={(n) => setArea(a.id, "nombre", n)} placeholder="Nombre del área" style={{ width: 176, fontWeight: 500 }} />
                   <div className="flex flex-wrap gap-1">
                     {LP_TOKENS.map((tok) => (
-                      <button key={tok} type="button" title={tok} onClick={() => setArea(a.id, "colorToken", tok)}
+                      <button key={tok} type="button" className="lp-color" title={"Color " + tok} aria-label={"Color " + tok} aria-pressed={a.colorToken === tok} onClick={() => setArea(a.id, "colorToken", tok)}
                         style={{ width: 16, height: 16, borderRadius: 999, background: areaBg(tok), border: a.colorToken === tok ? "2px solid " + areaFg(tok) : "0.5px solid var(--border-strong)", cursor: "pointer", padding: 0 }} />
                     ))}
                   </div>
@@ -12034,7 +12162,7 @@ function OrganizacionEditor({ modelo, aplicar }) {
 // ----------------------------------------------------------------------------
 // Anchos de las cuatro columnas. El área usa el máximo del rango porque va en
 // mayúsculas y necesita lugar para nombres como "SCHOENSTATT" sin partirse.
-const LP_W_AREA = 140, LP_W_SEC = 148, LP_W_SUB = 146;
+const LP_W_AREA = 164, LP_W_SEC = 148, LP_W_SUB = 146;
 
 // Fecha legible + tono según urgencia: lo que vence pronto o ya venció tiene que
 // saltar a la vista, no quedar en el mismo gris que la descripción.
@@ -12110,10 +12238,14 @@ function FilaObjetivoLP({ o, modelo, arrastre, onEditar, onEliminar, onToggleDet
   const todoHecho = hs.length > 0 && hechos === hs.length;
 
   return (
-    <div className="lp-row lp-hair-t flex items-start gap-2" style={{ padding: "8px", background: "var(--col-4)" }}>
+    <div className="lp-obj lp-row lp-hair-t flex items-start gap-2" style={{ padding: "8px", background: "var(--col-4)" }}
+      onClick={(e) => { if (!e.target.closest("button, input, .lp-grab")) onToggleDetalle(); }}>
       <ManijaLP titulo="Arrastrá para mover el objetivo" onIniciar={(e) => arrastre.iniciar(e, "objetivo", o.id)} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.35 }}>
+      <div className="lp-obj-titulo" style={{ flex: 1, minWidth: 0 }}>
+        {/* Tocar el objetivo —no sólo la flechita— abre sus hitos. */}
+        <div role="button" tabIndex={0} aria-expanded={!!abierto}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onToggleDetalle(); } }}
+          style={{ fontSize: 14, fontWeight: 600, color: "var(--text-primary)", lineHeight: 1.35, minHeight: 0 }}>
           {o.titulo}
           {o.completado && <span style={{ fontSize: 11, fontWeight: 500, color: "var(--success)", marginLeft: 6 }}>cumplido</span>}
         </div>
@@ -12135,7 +12267,7 @@ function FilaObjetivoLP({ o, modelo, arrastre, onEditar, onEliminar, onToggleDet
 
       {/* Zona de datos: separada de la descripción y alineada a la derecha, para
           que fechas y avance se puedan barrer en vertical entre filas. */}
-      <div className="flex items-center gap-1.5 shrink-0 flex-wrap" style={{ justifyContent: "flex-end", maxWidth: 300 }}>
+      <div className="lp-obj-datos flex items-center gap-1.5 shrink-0 flex-wrap" style={{ justifyContent: "flex-end", maxWidth: 300 }}>
         {hs.length > 0 && (
           <LpChip tono={todoHecho ? "logro" : "acento"} mono titulo={hechos + " de " + hs.length + " hitos cumplidos"}>
             <LpBarrita pct={hs.length ? Math.round((hechos / hs.length) * 100) : 0} tono={todoHecho ? "logro" : null} />
@@ -12382,7 +12514,7 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
                               {[sub, hs.length ? `${hitosOk(o)}/${hs.length} hitos` : "sin hitos"].filter(Boolean).join(" · ")}
                             </span>
                           </span>
-                          <span className="hidden md:block w-28 h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden shrink-0">
+                          <span className="hidden 2xl:block w-28 h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden shrink-0">
                             <span className={`block h-full rounded-full ${hecho ? "bg-jade-600" : "bg-amber-500"}`} style={{ width: p2 + "%" }} />
                           </span>
                           <span className="w-10 text-right text-[13px] font-bold tabular-nums shrink-0">{p2}%</span>
@@ -12405,7 +12537,7 @@ function ExploradorLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo
                       placeholder={`Nuevo objetivo en ${f !== "todas" ? (g.subs.find((x) => x.id === f) || {}).nombre : g.s.nombre}…`}
                       aria-label={`Nuevo objetivo en ${g.s.nombre}`}
                       className="flex-1 min-h-[44px] px-3.5 rounded-xl border-[1.5px] border-dashed border-neutral-300 dark:border-neutral-700 bg-transparent text-sm outline-none focus:border-amber-500" />
-                    <button type="button" onClick={() => crear(g)} className="min-h-[44px] px-4 rounded-xl bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950 text-sm font-bold">Agregar</button>
+                    <button type="button" onClick={() => crear(g)} className="min-h-[44px] px-4 rounded-xl bg-amber-500 text-neutral-950 text-sm font-bold">Agregar</button>
                   </div>
                 </div>
               )}
@@ -12807,7 +12939,7 @@ function ColumnasLP({ modelo, objetivos, aplicar, guardarObjetivo, setObjetivo, 
                         const dh = diasHastaLP(h.fecha_objetivo);
                         const vh = dh != null && dh < 0 && !listo;
                         return (
-                          <div key={h.id} className="group flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-white dark:bg-neutral-900">
+                          <div key={h.id} className="jarvis-hito group flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-white dark:bg-neutral-900">
                             <button type="button" onClick={() => toggleHito(o.id, h.id)} aria-pressed={listo} aria-label={listo ? "Desmarcar hito" : "Marcar hito cumplido"}
                               className={`w-[24px] h-[24px] rounded-md shrink-0 flex items-center justify-center border-2 transition-colors ${listo ? "bg-jade-600 border-jade-600 text-white" : "border-neutral-300 dark:border-neutral-600 text-transparent"}`}>
                               <Check size={13} strokeWidth={3.5} />
@@ -13055,7 +13187,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
             }
             const hdone = hitoCompleto(h);
             return (
-              <div key={h.id} className="lp-row flex items-start gap-2" style={{ padding: "2px 0" }}>
+              <div key={h.id} className="jarvis-hito lp-row flex items-start gap-2" style={{ padding: "2px 0" }}>
                 <input type="checkbox" checked={hdone} onChange={() => toggleHito(o.id, h.id)}
                   style={{ marginTop: 3, width: 14, height: 14, cursor: "pointer", flexShrink: 0, accentColor: "var(--success)" }} />
                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: hdone ? "var(--text-muted)" : "var(--text-primary)", textDecoration: hdone ? "line-through" : "none" }}>
@@ -13112,7 +13244,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
       );
     }
     return (
-      <div key={o.id}>
+      <div key={o.id} className="lp-obj-caja">
         <FilaObjetivoLP o={o} modelo={modelo} arrastre={arrastre} abierto={abierto}
           onEditar={() => { setEditando(o.id); setDetalle(null); }}
           onToggleDetalle={() => { setDetalle(abierto ? null : o.id); }}
@@ -13193,8 +13325,8 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
           </button>
           <button type="button" onClick={() => { setShowForm(!showForm); setPadreNuevo(null); }}
             className="flex items-center gap-1.5"
-            style={{ fontSize: 13, fontWeight: 500, padding: "7px 12px", borderRadius: 8, background: "var(--accent)", color: "var(--on-solid)", border: "none", cursor: "pointer" }}>
-            <Plus size={14} /> {showForm ? "Cancelar" : "Nuevo objetivo"}
+            style={{ fontSize: 14, fontWeight: 600, padding: "7px 14px", minHeight: 36, borderRadius: 12, background: "var(--solido)", color: "var(--sobre-solido)", border: "none", cursor: "pointer" }}>
+            {showForm ? <X size={14} /> : <Plus size={14} />} {showForm ? "Cancelar" : "Nuevo objetivo"}
           </button>
         </div>
       </div>
@@ -13254,7 +13386,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
                   <div className="h-full rounded-full bg-amber-500" style={{ width: (todosHitos.length ? Math.round((hitosOk / todosHitos.length) * 100) : 0) + "%" }} />
                 </div>
               </section>
-              <section className={`rounded-2xl p-5 flex flex-col justify-between gap-2 ${vencidos.length ? "bg-laca-600 text-white" : "bg-white dark:bg-neutral-900"}`}>
+              <section className={`col-span-2 lg:col-span-1 rounded-2xl p-5 flex flex-col justify-between gap-2 ${vencidos.length ? "bg-laca-600 text-white" : "bg-white dark:bg-neutral-900"}`}>
                 <span className={`text-xs font-bold uppercase tracking-widest ${vencidos.length ? "" : "text-neutral-500 dark:text-neutral-400"}`}>
                   {vencidos.length ? "Vencidos" : "Próximo vencimiento"}
                 </span>
@@ -13278,7 +13410,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
             {vistaLP === "tabla" && porArea.length > 0 && (
               <section className="rounded-2xl p-5 bg-white dark:bg-neutral-900">
                 <h3 className="font-serif text-xl font-bold mb-3">Avance por área</h3>
-                <div className="grid sm:grid-cols-2 gap-x-8 gap-y-3">
+                <div className="grid lg:grid-cols-2 gap-x-8 gap-y-3">
                   {porArea.map(({ ar, n, pct }) => (
                     <div key={ar.id} className="flex items-center gap-3 min-w-0">
                       <span className="w-3 h-3 rounded shrink-0" style={{ background: areaBg(ar.colorToken), boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.15)" }} />
@@ -13335,7 +13467,7 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
           más ancho que un celular: en pantallas chicas esta zona se desliza
           hacia el costado con el dedo, sin achicar ni apilar las columnas. */}
       <div className="lp-scroll">
-      <div className="lp-min space-y-5">
+      <div className="space-y-5">
 
       {/* Etiquetas de columna */}
       <div className="hidden sm:flex lp-etiquetas" style={{ fontSize: 11, fontWeight: 400, color: "var(--text-muted)", paddingLeft: 4, gap: 0 }}>
@@ -13358,12 +13490,12 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
 
         return (
           <div key={a.id} style={{ background: "var(--card)", border: "0.5px solid var(--border)", borderRadius: 12, overflow: "hidden" }}>
-            <div className="flex items-stretch">
+            <div className="lp-fila flex items-stretch">
               {/* COLUMNA ÁREA */}
               {/* Centrada en altura: la etiqueta del nivel queda al medio de su
                   celda, cualquiera sea el alto que tomen los objetivos. */}
               <div data-drop-tipo="area" data-drop-id={a.id}
-                className="shrink-0 flex flex-col justify-start"
+                className="lp-c-area shrink-0 flex flex-col justify-start"
                 style={{ width: LP_W_AREA, background: areaBg(a.colorToken), padding: "16px 12px", ...(dropStyle("area", a.id) || {}) }}>
                 <div className="flex items-start gap-1.5">
                   <ManijaLP titulo="Reordenar el área" onIniciar={(e) => arrastre.iniciar(e, "area", a.id)} />
@@ -13399,12 +13531,12 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
                   if (objsSec.length || !subs.length) subgrupos.push({ sub: null, objs: objsSec });
 
                   return (
-                    <div key={s ? s.id : "sin-seccion"} className={gi > 0 ? "lp-row lp-hair-t flex items-stretch" : "lp-row flex items-stretch"}>
+                    <div key={s ? s.id : "sin-seccion"} className={gi > 0 ? "lp-fila lp-row lp-hair-t flex items-stretch" : "lp-fila lp-row flex items-stretch"}>
                       {/* COLUMNA SECCIÓN */}
                       {/* El nombre manda: las acciones van en su propia línea,
                           debajo, para que nunca se le encimen. */}
                       <div {...(s ? { "data-drop-tipo": "seccion", "data-drop-id": s.id } : {})}
-                        className="shrink-0 flex flex-col justify-center"
+                        className="lp-c-sec shrink-0 flex flex-col justify-center"
                         style={{ width: LP_W_SEC, background: "var(--col-2)", padding: "9px 8px", ...((s && dropStyle("seccion", s.id)) || {}) }}>
                         <div className="flex items-start gap-1">
                           {s && <ManijaLP titulo="Arrastrá la sección a otra área" onIniciar={(e) => arrastre.iniciar(e, "seccion", s.id)} />}
@@ -13433,10 +13565,10 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
                           </div>
                         )}
                         {subgrupos.map((sg, sgi) => (
-                          <div key={sg.sub ? sg.sub.id : "sin-sub-" + sgi} className={sgi > 0 ? "lp-row lp-hair-t flex items-stretch" : "lp-row flex items-stretch"}>
+                          <div key={sg.sub ? sg.sub.id : "sin-sub-" + sgi} className={sgi > 0 ? "lp-fila lp-row lp-hair-t flex items-stretch" : "lp-fila lp-row flex items-stretch"}>
                             {/* COLUMNA SUBSECCIÓN */}
                             <div {...(sg.sub ? { "data-drop-tipo": "subseccion", "data-drop-id": sg.sub.id } : {})}
-                              className="shrink-0 flex flex-col justify-center"
+                              className={`lp-c-sub shrink-0 flex flex-col justify-center ${sg.sub ? "" : "lp-vacia"}`}
                               style={{ width: LP_W_SUB, background: "var(--col-3)", padding: "8px 8px", ...((sg.sub && dropStyle("subseccion", sg.sub.id)) || {}) }}>
                               <div className="flex items-start gap-1">
                                 {sg.sub && <ManijaLP chico titulo="Arrastrá la subsección a otra sección" onIniciar={(e) => arrastre.iniciar(e, "subseccion", sg.sub.id)} />}
@@ -13484,13 +13616,13 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
 
                         {/* + subsección al pie de su propia columna */}
                         {s && (
-                          <div className="lp-hair-t flex items-stretch">
-                            <div className="shrink-0" style={{ width: LP_W_SUB, background: "var(--col-3)", padding: "2px 6px" }}>
+                          <div className="lp-fila lp-hair-t flex items-stretch">
+                            <div className="lp-c-sub shrink-0" style={{ width: LP_W_SUB, background: "var(--col-3)", padding: "2px 6px" }}>
                               <LpBotonTexto onClick={() => aplicar((m) => ({
                                 ...m, subsecciones: [...m.subsecciones, { id: uidLP("ss"), seccionId: s.id, nombre: "Nueva subsección", orden: m.subsecciones.filter((x) => x.seccionId === s.id).length }],
                               }))}>+ subsección</LpBotonTexto>
                             </div>
-                            <div className="lp-hair-l" style={{ flex: 1, background: "var(--col-4)" }} />
+                            <div className="lp-pie-relleno lp-hair-l" style={{ flex: 1, background: "var(--col-4)" }} />
                           </div>
                         )}
                       </div>
@@ -13499,13 +13631,13 @@ function ObjetivosLargoPlazo({ modelo, aplicar, agregarObjetivoSemanal, migracio
                 })}
 
                 {/* + sección al pie de su propia columna */}
-                <div className="lp-hair-t flex items-stretch">
-                  <div className="shrink-0" style={{ width: LP_W_SEC, background: "var(--col-2)", padding: "2px 6px" }}>
+                <div className="lp-fila lp-hair-t flex items-stretch">
+                  <div className="lp-c-sec shrink-0" style={{ width: LP_W_SEC, background: "var(--col-2)", padding: "2px 6px" }}>
                     <LpBotonTexto onClick={() => aplicar((m) => ({
                       ...m, secciones: [...m.secciones, { id: uidLP("s"), areaId: a.id, nombre: "Nueva sección", descripcion: "", orden: m.secciones.filter((x) => x.areaId === a.id).length }],
                     }))}>+ sección</LpBotonTexto>
                   </div>
-                  <div className="lp-hair-l" style={{ flex: 1, background: "var(--col-4)" }} />
+                  <div className="lp-pie-relleno lp-hair-l" style={{ flex: 1, background: "var(--col-4)" }} />
                 </div>
               </div>
             </div>
@@ -13713,7 +13845,7 @@ function NubeControl() {
     apagado:    { ico: "\u2601\uFE0F", txt: "Nube",        cls: "border-neutral-300 dark:border-neutral-700 text-neutral-500" },
   };
   const v = mapa[st.fase] || mapa.apagado;
-  const hora = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : null;
+  const hora = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
   const title =
     st.fase === "error"
       ? "Sin sincronizar: " + (st.detalle || "revisá la conexión") + "\nLos cambios se guardan igual en este aparato y suben solos cuando vuelva."
@@ -13794,7 +13926,7 @@ function ConectarClaudeCard() {
     if (!nueva) return;
     try { navigator.clipboard.writeText(nueva.direccion).then(() => setCopiado(true), () => {}); } catch (_) {}
   }
-  const fecha = (ms) => (ms ? new Date(ms).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "nunca");
+  const fecha = (ms) => (ms ? new Date(ms).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "nunca");
   const btnPrincipal = "flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50 bg-[#C9A227] text-neutral-950 hover:brightness-105";
   const btnSecundario = "flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors disabled:opacity-50 border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900";
   const hay = (llaves || []).length > 0;
@@ -13889,7 +14021,7 @@ function GoogleCalendarCard() {
     return t.charAt(0).toUpperCase() + t.slice(1);
   };
   const ultima = st.ultima
-    ? new Date(st.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    ? new Date(st.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     : null;
   const apiApagada = st.error === "API_APAGADA";
 
@@ -13948,7 +14080,7 @@ function GoogleCalendarCard() {
           {(() => {
             const sy = api.estadoSync ? api.estadoSync() : null;
             if (!sy) return null;
-            const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : null;
+            const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
             return (
               <div className="mt-3 text-[12px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-1.5">
                 <div className="font-semibold">Avisos en Google Calendar</div>
@@ -15749,7 +15881,7 @@ function NotaMiDia({ api }) {
                 {agenda.map((b) => <option key={b.id} value={b.id} className="text-neutral-900">{b.hora} · {b.titulo || b.subarea}</option>)}
               </select>
               <button type="button" onClick={() => { api.todo.borrarVarios(fecha, itemsDe(sel)); setSel([]); }}
-                className="min-h-[38px] px-3 rounded-xl bg-red-600 text-white text-sm font-bold">Borrar</button>
+                className="min-h-[38px] px-3 rounded-xl bg-laca-600 text-white text-sm font-bold">Borrar</button>
             </>
           )}
           <button type="button" onClick={() => { setSel([]); setSelModo(false); }} className="ml-auto min-h-[38px] px-3 rounded-xl bg-white/15 dark:bg-neutral-900/10 text-sm font-bold">Cerrar</button>
@@ -15986,6 +16118,7 @@ function Notas({ taxonomia, objetivos, notaDia, agregarObjetivoSemanal, irAObjet
 
   const panelLista = (
     <div className="space-y-3">
+      <h2 className="font-serif text-4xl font-extrabold tracking-tight">Notas</h2>
       <div className="flex items-center gap-2">
         <button onClick={nueva} className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 text-neutral-950 text-sm font-medium">
           <Plus size={16} /> Nueva nota
@@ -16087,7 +16220,7 @@ function Notas({ taxonomia, objetivos, notaDia, agregarObjetivoSemanal, irAObjet
     <div className="rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
       <div className="flex items-center gap-2 flex-wrap">
         <h2 className="font-serif text-2xl font-bold mr-1">Notas</h2>
-        <button onClick={nueva} className="flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950 text-sm font-bold shrink-0">
+        <button onClick={nueva} className="flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-amber-500 text-neutral-950 text-sm font-bold shrink-0">
           <Plus size={16} strokeWidth={2.25} /> Nueva nota
         </button>
         <button onClick={abrirObjSemana} title="Una nota de texto con tus áreas y secciones para escribir los objetivos de la semana y pasarlos de un toque"
@@ -16194,7 +16327,7 @@ function Notas({ taxonomia, objetivos, notaDia, agregarObjetivoSemanal, irAObjet
                 <Trash2 size={15} /> Borrar nota…
               </button>
             ) : (
-              <button onClick={() => { NotasStore.borrar(nota.id); setAbierta(null); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm bg-red-600 text-white">
+              <button onClick={() => { NotasStore.borrar(nota.id); setAbierta(null); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm bg-laca-600 text-white">
                 <Trash2 size={15} /> Sí, borrar “{nota.titulo || "sin título"}”
               </button>
             )}
@@ -16466,6 +16599,7 @@ function TourGuiado({ paso, setPaso, onCerrar }) {
 }
 
 function App() {
+  useTema();
   // Si la recarga la pidió la sincronización, se vuelve a donde se estaba.
   const [tab, setTab] = useState(() => {
     try {
@@ -18252,13 +18386,13 @@ function App() {
             const act = tab === t.key;
             return (
               <button key={t.key} onClick={() => { setTab(t.key); window.scrollTo(0, 0); }} aria-label={t.label} aria-current={act ? "page" : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-12 rounded-2xl text-[11px] font-bold ${act ? "bg-amber-500 text-neutral-950" : "text-[#B9B0A0]"}`}>
+                className={`flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-12 rounded-2xl text-[11px] tracking-tight font-bold ${act ? "bg-amber-500 text-neutral-950" : "text-[#B9B0A0]"}`}>
                 <Icon size={20} strokeWidth={1.75} />{t.label}
               </button>
             );
           })}
           <button onClick={() => setSidebarAbierto(true)} aria-label="Más pestañas"
-            className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-12 rounded-2xl text-[11px] font-bold text-[#B9B0A0]">
+            className="flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-12 rounded-2xl text-[11px] tracking-tight font-bold text-[#B9B0A0]">
             <Menu size={20} strokeWidth={1.75} />Más
           </button>
         </nav>
