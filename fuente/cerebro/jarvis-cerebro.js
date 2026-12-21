@@ -38,7 +38,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f3d-2026-12-16";
+const VERSION = "claude-f3e-2026-12-21";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -804,8 +804,8 @@ function pemABytes(pem) {
 // ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 //  NÚCLEO DE JARVIS — GENERADO AUTOMÁTICAMENTE, NO EDITAR A MANO
-//  Origen: dashboard-martin.html (modificado 2026-12-15 15:55)
-//  Generado: 2026-12-16 11:13 por construir_cerebro.mjs
+//  Origen: dashboard-martin.html (modificado 2026-12-21 13:20)
+//  Generado: 2026-12-21 13:21 por construir_cerebro.mjs
 //  Son las MISMAS funciones con las que la app arma Mi día, la Semana y los
 //  objetivos, copiadas tal cual del dashboard. Si cambia el dashboard, se
 //  vuelve a generar; nunca se corrigen acá.
@@ -1431,6 +1431,35 @@ function crearNucleo(hooks) {
       });
     }
 
+    // 6.8) GOOGLE CALENDAR de esa fecha, en Mi día y en Semana (opts.gcal). Sólo
+    //      los que tienen hora; los de todo el día van aparte, arriba.
+    //      Decisión de Martín (2026-12): un evento de Google con hora OCUPA su
+    //      lugar igual que un evento propio, así que entra antes del 6.9 y la
+    //      rutina le deja la franja. Los marcados "Disponible" en Google se ven
+    //      pero no corren nada. Son de sólo lectura: se editan en Google.
+    if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
+      window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
+        if (!ev || ev.todoElDia || !ev.hora) return;
+        finales.push({
+          id: "gcal-" + ev.id,
+          hora: ev.hora,
+          duracion: ev.duracion || 30,
+          titulo: ev.titulo,
+          subarea: ev.calendario || "Google Calendar",
+          area: "Google Calendar",
+          tipo: "gcal",
+          prioritario: !ev.libre,
+          libre: !!ev.libre,
+          gcalColor: ev.color || null,
+          calendario: ev.calendario || "",
+          lugar: ev.lugar || "",
+          link: ev.link || "",
+          fecha: ev.fecha,
+          subtareas: [],
+        });
+      });
+    }
+
     // 6.9) LO DE ESTA SEMANA MANDA SOBRE LA RUTINA — sólo en esa semana.
     //      Decisión de Martín (2026-10-06), excepción acotada a la regla del paso 7:
     //      un EVENTO, una actividad creada desde Semana/Mi día (origen "semana") o
@@ -1445,8 +1474,8 @@ function crearNucleo(hooks) {
     //      que también es "de la semana" (entre ellos sólo se avisa, como siempre).
     const desplazados = [];
     if (semKey) {
-      const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || (it.tipo === "custom" && it.origenSemana));
-      const mandan = finales.filter(esDeSemana).map((d) => {
+      const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || it.tipo === "gcal" || (it.tipo === "custom" && it.origenSemana));
+      const mandan = finales.filter((it) => esDeSemana(it) && !it.libre).map((d) => {
         const a = timeToMinutes(d.hora);
         return { ini: a, fin: a + (d.duracion || 30), titulo: d.titulo };
       });
@@ -1489,33 +1518,6 @@ function crearNucleo(hooks) {
         const lista = delDia[idBase(it.id)];
         if (!lista || !lista.length) return;
         finales[i] = { ...it, subtareas: (it.subtareas || []).concat(lista.map((t) => ({ id: "td-" + t.id, titulo: t.titulo, hecha: !!t.hecha, deDia: true, c: t.c || "" }))) };
-      });
-    }
-
-    // 6.97) GOOGLE CALENDAR de esa fecha (sólo los que tienen hora; los de todo
-    //       el día van en el renglón de arriba de Mi día). Por ahora entran SOLO
-    //       en Mi día (opts.gcal). Van después del 6.9 a propósito: un evento de
-    //       Google NO corre ni tapa nada de la rutina — se ve al lado, y el cruce
-    //       se lee en la franja. Son de sólo lectura: no se editan acá, se editan
-    //       en Google Calendar.
-    if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
-      window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
-        if (!ev || ev.todoElDia || !ev.hora) return;
-        finales.push({
-          id: "gcal-" + ev.id,
-          hora: ev.hora,
-          duracion: ev.duracion || 30,
-          titulo: ev.titulo,
-          subarea: ev.calendario || "Google Calendar",
-          area: "Google Calendar",
-          tipo: "gcal",
-          gcalColor: ev.color || null,
-          calendario: ev.calendario || "",
-          lugar: ev.lugar || "",
-          link: ev.link || "",
-          fecha: ev.fecha,
-          subtareas: [],
-        });
       });
     }
 

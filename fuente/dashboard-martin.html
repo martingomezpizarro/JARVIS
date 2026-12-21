@@ -1386,6 +1386,12 @@
       // para poder sumarlos a Mi día / Semana sin traducir nada.
       function normalizar(ev, cal) {
         if (!ev || ev.status === "cancelled" || !ev.start) return null;
+        // Los avisos que el propio Jarvis escribe en el calendario "Jarvis" ya
+        // están en la agenda como objetivo o evento: leerlos los duplicaría.
+        var priv = (ev.extendedProperties && ev.extendedProperties.private) || {};
+        if (Object.keys(priv).some(function (k) { return /^jarvis/i.test(k); })) return null;
+        // Una invitación rechazada no ocupa lugar en el día.
+        if ((ev.attendees || []).some(function (a) { return a.self && a.responseStatus === "declined"; })) return null;
         var todo = !!ev.start.date;
         var ini = todo ? ev.start.date : ev.start.dateTime;
         if (!ini) return null;
@@ -1398,6 +1404,8 @@
           hora: todo ? null : p2(dIni.getHours()) + ":" + p2(dIni.getMinutes()),
           duracion: todo || !fin ? null : Math.max(5, Math.round((new Date(fin) - dIni) / 60000)),
           todoElDia: todo,
+          // Marcado "Disponible" en Google: se muestra, pero no corre la rutina.
+          libre: ev.transparency === "transparent",
           // Fin EXCLUSIVO de un evento de todo el día ("2026-10-12" → termina el 12
           // sin incluirlo). Así un viaje del 10 al 12 aparece el 10 y el 11.
           fechaFin: todo ? ((ev.end && ev.end.date) || null) : null,
@@ -1446,6 +1454,8 @@
         ocupado = true; avisar();
         var desde = new Date(); desde.setHours(0, 0, 0, 0);
         var hasta = new Date(desde); hasta.setDate(hasta.getDate() + DIAS);
+        // Se lee desde el domingo: Semana muestra también los días ya pasados.
+        desde.setDate(desde.getDate() - desde.getDay());
         var rango = "&timeMin=" + encodeURIComponent(desde.toISOString()) + "&timeMax=" + encodeURIComponent(hasta.toISOString());
         return api("users/me/calendarList?minAccessRole=reader&maxResults=50", tok).then(function (lista) {
           var cals = (lista.items || []).filter(function (c) { return c.selected !== false && !c.hidden && !c.deleted; });
@@ -3277,6 +3287,35 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
     });
   }
 
+  // 6.8) GOOGLE CALENDAR de esa fecha, en Mi día y en Semana (opts.gcal). Sólo
+  //      los que tienen hora; los de todo el día van aparte, arriba.
+  //      Decisión de Martín (2026-12): un evento de Google con hora OCUPA su
+  //      lugar igual que un evento propio, así que entra antes del 6.9 y la
+  //      rutina le deja la franja. Los marcados "Disponible" en Google se ven
+  //      pero no corren nada. Son de sólo lectura: se editan en Google.
+  if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
+    window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
+      if (!ev || ev.todoElDia || !ev.hora) return;
+      finales.push({
+        id: "gcal-" + ev.id,
+        hora: ev.hora,
+        duracion: ev.duracion || 30,
+        titulo: ev.titulo,
+        subarea: ev.calendario || "Google Calendar",
+        area: "Google Calendar",
+        tipo: "gcal",
+        prioritario: !ev.libre,
+        libre: !!ev.libre,
+        gcalColor: ev.color || null,
+        calendario: ev.calendario || "",
+        lugar: ev.lugar || "",
+        link: ev.link || "",
+        fecha: ev.fecha,
+        subtareas: [],
+      });
+    });
+  }
+
   // 6.9) LO DE ESTA SEMANA MANDA SOBRE LA RUTINA — sólo en esa semana.
   //      Decisión de Martín (2026-10-06), excepción acotada a la regla del paso 7:
   //      un EVENTO, una actividad creada desde Semana/Mi día (origen "semana") o
@@ -3291,8 +3330,8 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
   //      que también es "de la semana" (entre ellos sólo se avisa, como siempre).
   const desplazados = [];
   if (semKey) {
-    const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || (it.tipo === "custom" && it.origenSemana));
-    const mandan = finales.filter(esDeSemana).map((d) => {
+    const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || it.tipo === "gcal" || (it.tipo === "custom" && it.origenSemana));
+    const mandan = finales.filter((it) => esDeSemana(it) && !it.libre).map((d) => {
       const a = timeToMinutes(d.hora);
       return { ini: a, fin: a + (d.duracion || 30), titulo: d.titulo };
     });
@@ -3335,33 +3374,6 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
       const lista = delDia[idBase(it.id)];
       if (!lista || !lista.length) return;
       finales[i] = { ...it, subtareas: (it.subtareas || []).concat(lista.map((t) => ({ id: "td-" + t.id, titulo: t.titulo, hecha: !!t.hecha, deDia: true, c: t.c || "" }))) };
-    });
-  }
-
-  // 6.97) GOOGLE CALENDAR de esa fecha (sólo los que tienen hora; los de todo
-  //       el día van en el renglón de arriba de Mi día). Por ahora entran SOLO
-  //       en Mi día (opts.gcal). Van después del 6.9 a propósito: un evento de
-  //       Google NO corre ni tapa nada de la rutina — se ve al lado, y el cruce
-  //       se lee en la franja. Son de sólo lectura: no se editan acá, se editan
-  //       en Google Calendar.
-  if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
-    window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
-      if (!ev || ev.todoElDia || !ev.hora) return;
-      finales.push({
-        id: "gcal-" + ev.id,
-        hora: ev.hora,
-        duracion: ev.duracion || 30,
-        titulo: ev.titulo,
-        subarea: ev.calendario || "Google Calendar",
-        area: "Google Calendar",
-        tipo: "gcal",
-        gcalColor: ev.color || null,
-        calendario: ev.calendario || "",
-        lugar: ev.lugar || "",
-        link: ev.link || "",
-        fecha: ev.fecha,
-        subtareas: [],
-      });
     });
   }
 
@@ -3789,6 +3801,33 @@ function AssignPopover({ objetivo, onAsignar, onClose }) {
   );
 }
 
+// Lo usan Mi día y Semana: devuelve una marca que cambia cada vez que se lee
+// Google Calendar, y lo relee solo mientras el permiso siga vivo.
+function useGCalVer() {
+  // Google Calendar: cuando cambia lo leído, se rearma la vista.
+  const [gcalVer, setGcalVer] = useState("");
+  useEffect(() => {
+    if (!window.JarvisGCal) return undefined;
+    return window.JarvisGCal.onCambio((st) => setGcalVer((st.conectado ? "1" : "0") + "|" + (st.ultima || "")));
+  }, []);
+  // Si el permiso de Google sigue vivo y lo leído tiene más de 15 minutos,
+  // se vuelve a leer solo (al entrar y cada 15 minutos).
+  useEffect(() => {
+    const api = window.JarvisGCal;
+    if (!api) return undefined;
+    const tocar = () => {
+      const st = api.estado();
+      if (st.conectado && st.tokenVivo && !st.ocupado && (!st.ultima || Date.now() - new Date(st.ultima).getTime() > 15 * 60000)) {
+        api.actualizar().catch(() => {});
+      }
+    };
+    tocar();
+    const t = setInterval(tocar, 15 * 60000);
+    return () => clearInterval(t);
+  }, []);
+  return gcalVer;
+}
+
 function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: objetivosVistaProp, setObjetivos, onToggleRecurrente, onToggleSubRecurrente, checklists, setChecklists, weekDates, rutinaTick, asignarObjetivo, onEditarBloque, onAgregarBloque, esBloqueHecho, toggleBloqueHecho, taxonomia, cosasDeLaSemana, onDeshacerSemana, onTodoDia }) {
   // Misma regla que Obj. semanales y Semana: lo que quedó sin área o sección
   // vigente está archivado y no se muestra en el día.
@@ -3803,27 +3842,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     const i = DIAS.findIndex((d) => d.key === selectedDay);
     return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
   }, [selectedDay, weekDates]);
-  // Google Calendar: cuando cambia lo leído, se rearma el día.
-  const [gcalVer, setGcalVer] = useState("");
-  useEffect(() => {
-    if (!window.JarvisGCal) return undefined;
-    return window.JarvisGCal.onCambio((st) => setGcalVer((st.conectado ? "1" : "0") + "|" + (st.ultima || "")));
-  }, []);
-  // Si el permiso de Google sigue vivo y lo leído tiene más de 15 minutos,
-  // se vuelve a leer solo (al entrar a Mi día y cada 15 minutos).
-  useEffect(() => {
-    const api = window.JarvisGCal;
-    if (!api) return undefined;
-    const tocar = () => {
-      const st = api.estado();
-      if (st.conectado && st.tokenVivo && !st.ocupado && (!st.ultima || Date.now() - new Date(st.ultima).getTime() > 15 * 60000)) {
-        api.actualizar().catch(() => {});
-      }
-    };
-    tocar();
-    const t = setInterval(tocar, 15 * 60000);
-    return () => clearInterval(t);
-  }, []);
+  const gcalVer = useGCalVer();
   const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
   const gcalTodoElDia = useMemo(
     () => (window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaSel).filter((e) => e.todoElDia) : []),
@@ -5075,6 +5094,9 @@ function usePuntero() {
 const SLOT_MIN = 5;
 const SLOT_PX = 5;
 
+const AREA_GCAL = "Google Calendar";
+const colorBloqueSemana = (b) => (b.tipo === "gcal" ? (b.gcalColor || "#4285F4") : colorDeSeccion(b.area, b.subarea));
+
 function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay, setTab, rutinaTick, onEditarBloque, onAgregarBloque, onVolverARutina, asignarObjetivo, setObjetivos, taxonomia, onReiniciarSemana, cuentaSemana, cosasDeLaSemana, onDeshacerSemana }) {
   // Lo archivado no vive acá: los objetivos cuya área o sección ya no existe
   // están en el Archivo de Obj. semanales y no deben seguir apareciendo en la
@@ -5082,6 +5104,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
   const objetivos = useMemo(() => objetivosVigentes(objetivosProp, taxonomia), [objetivosProp, taxonomia]);
   const currentDay = currentDayKey(now);
   const semKey = semanaKeyDe(now);   // lo que se edite acá vale solo para esta semana
+  const gcalVer = useGCalVer();
   // Siete columnas no entran en un teléfono: en pantalla chica la grilla
   // muestra UN día por vez, con un selector arriba. La lógica es la misma;
   // solo cambia cuántas columnas se dibujan.
@@ -5211,7 +5234,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
     return diasOrdenados.map((d) => {
       const iDia = DIAS.findIndex((x) => x.key === d.key);
       const fechaDia = weekDates && weekDates[iDia] ? fechaISOde(weekDates[iDia]) : null;
-      const crudo = buildDayAgenda(d.key, objetivos, semKey, fechaDia);
+      const crudo = buildDayAgenda(d.key, objetivos, semKey, fechaDia, { gcal: true });
       const desplazados = crudo.desplazados || [];
       const agenda = crudo
         .filter((b) => (b.duracion || 0) > 0)
@@ -5249,9 +5272,14 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           if (i > idx) ocupados.add(slots[i]);
         }
       });
-      return { dia: d, agenda, porInicio, ocupados, desplazados };
+      const gcalTodoElDia = window.JarvisGCal && areaVisible(AREA_GCAL)
+        ? window.JarvisGCal.eventosDe(fechaDia).filter((e) => e.todoElDia) : [];
+      return { dia: d, agenda, porInicio, ocupados, desplazados, gcalTodoElDia };
     });
-  }, [objetivos, slots, rutinaTick, slotIdxDe, semKey, areaVisible, weekDates]);
+  }, [objetivos, slots, rutinaTick, slotIdxDe, semKey, areaVisible, weekDates, gcalVer]);
+  const gcalConectado = gcalVer.charAt(0) === "1";
+  // Un evento de Google no se edita en Jarvis: en modo edición se abre en Google.
+  const abrirEnGoogle = (b) => { if (b.link) window.open(b.link, "_blank", "noopener"); };
 
   return (
     <div className="space-y-4">
@@ -5409,6 +5437,8 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
         </div>
       )}
 
+      <GCalRenglonDia todoElDia={[]} />
+
       {esMobile && (
         <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
           {diasOrdenados.map((d, i) => {
@@ -5464,6 +5494,13 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                     title={d.full}
                   >
                     {d.es.toUpperCase()}
+                    {((diasData.find((x) => x.dia.key === d.key) || {}).gcalTodoElDia || []).map((e) => (
+                      <div key={e.id} className="truncate text-left font-normal mt-0.5"
+                        title={`${e.titulo} · todo el día · Google Calendar${e.calendario ? " · " + e.calendario : ""}`}
+                        style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), borderRadius: 3, padding: "0 4px", fontSize: 9, lineHeight: "14px" }}>
+                        {e.titulo}
+                      </div>
+                    ))}
                   </th>
                 );
               })}
@@ -5507,12 +5544,13 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                     // solapa con el bloque siguiente). Nunca recalcular acá
                     // desde `duracion`: reventaría el rowSpan contra `ocupados`.
                     const rowSpan = bloque.rowSpan || Math.max(1, Math.round((bloque.duracion || SLOT_MIN) / SLOT_MIN));
-                    const muerta = areaObsoleta(bloque.area);
+                    const esGcal = bloque.tipo === "gcal";
+                    const muerta = !esGcal && areaObsoleta(bloque.area);
                     // El color lo da la SECCIÓN (subárea); si no tiene color propio
                     // hereda el del área. El ★ y el fondo fuerte quedan reservados
                     // para los objetivos semanales de verdad: una actividad de la
                     // rutina, aunque mande sobre otra, no se disfraza de objetivo.
-                    const color = colorDeSeccion(bloque.area, bloque.subarea);
+                    const color = colorBloqueSemana(bloque);
                     const esObjetivo = bloque.tipo === "objetivo";
                     const titulo = bloque.titulo || bloque.subarea;
                     const contexto = bloque.subarea && bloque.subarea !== titulo ? bloque.subarea : null;
@@ -5549,7 +5587,9 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                         rowSpan={rowSpan}
                         {...dndProps(dd.dia.key, bloque.slot)}
                         onClick={() => {
-                          if (editMode) {
+                          if (editMode && esGcal) {
+                            abrirEnGoogle(bloque);
+                          } else if (editMode) {
                             setEditando({ dayKey: dd.dia.key, bloque });
                             setCreando(null);
                             window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5580,7 +5620,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                           lineHeight: rowSpan <= 3 ? "13px" : 1.2,
                         }}
                         title={
-                          (editMode ? `Editar: ${titulo} — arrastrá el borde inferior para cambiar la duración` : `${[bloque.subarea, bloque.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${bloque.hora} · ${bloque.duracion} min · ${bloque.area}`)
+                          (editMode && esGcal ? `${titulo} · ${bloque.hora} · se edita en Google Calendar (tocá para abrirlo)` : editMode ? `Editar: ${titulo} — arrastrá el borde inferior para cambiar la duración` : `${[bloque.subarea, bloque.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${bloque.hora} · ${bloque.duracion} min · ${bloque.area}`)
                           + (esObjetivo ? `\n★ Objetivo semanal — tiene prioridad sobre la rutina.` : (bloque.tipo === "custom" ? `\nActividad propia de la semana — pisa la rutina sin borrarla.` : ""))
                           + ((bloque.objetivosAcoplados || []).length ? `\n◆ Es tu franja de "${bloque.acopladoDe}": esta semana la usás para ${bloque.objetivosAcoplados.map((o) => o.titulo).join(" y ")}.` : "")
                           + ((bloque.corridaPor || []).length ? `\n↓ Esta semana se corrió para dejarle lugar a ${bloque.corridaPor.join(", ")} (en la rutina: ${bloque.horaRutina}, ${bloque.duracionRutina} min). La rutina no cambió.` : "")
@@ -5680,7 +5720,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                         {sims.length > 0 && (
                           <div style={{ position: "absolute", left: SANGRIA, right: 2, top: 0, bottom: 0 }}>
                             {sims.map((sim, si) => {
-                              const cSim = colorDeSeccion(sim.area, sim.subarea);
+                              const cSim = colorBloqueSemana(sim);
                               const offset = Math.max(0, timeToMinutes(sim.hora) - inicioMin);
                               // Si arranca junto con el bloque contenedor, baja una
                               // línea para no taparle el título.
@@ -5697,7 +5737,9 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                   onClick={(e) => {
                                     // El clic es de ESTE bloque, no del grande que lo contiene.
                                     e.stopPropagation();
-                                    if (editMode) {
+                                    if (editMode && sim.tipo === "gcal") {
+                                      abrirEnGoogle(sim);
+                                    } else if (editMode) {
                                       setEditando({ dayKey: dd.dia.key, bloque: sim });
                                       setCreando(null);
                                       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5707,7 +5749,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                     }
                                   }}
                                   className="cursor-pointer hover:brightness-110"
-                                  title={`${editMode ? "Editar: " : ""}${[sim.subarea, sim.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${sim.hora} · ${sim.duracion} min · ${sim.area}`}
+                                  title={`${editMode ? (sim.tipo === "gcal" ? "Abrir en Google: " : "Editar: ") : ""}${[sim.subarea, sim.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${sim.hora} · ${sim.duracion} min · ${sim.area}`}
                                   style={{
                                     position: "absolute",
                                     top: top + 1,
@@ -5725,7 +5767,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                                   }}
                                 >
                                   <div className="truncate" style={{ color: "inherit", fontWeight: 600 }}>
-                                    {areaObsoleta(sim.area) ? "⚠ " : ""}{simObj ? "★ " : ""}{simTitulo}
+                                    {sim.tipo !== "gcal" && areaObsoleta(sim.area) ? "⚠ " : ""}{simObj ? "★ " : ""}{simTitulo}
                                   </div>
                                   {alto >= 26 && (
                                     <div className="truncate" style={{ color: "inherit", opacity: 0.8, fontSize: 8, lineHeight: "10px" }}>
@@ -5779,7 +5821,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
                             </div>
                           </div>
                         )}
-                        {editMode && (
+                        {editMode && !esGcal && (
                           <div
                             onPointerDown={(e) => startResize(e, dd.dia.key, bloque)}
                             onClick={(e) => e.stopPropagation()}
@@ -5919,7 +5961,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           para esconder o volver a mostrar todo lo suyo en la grilla. */}
       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
         <span className="text-neutral-400 mr-0.5">Áreas — click para mostrar/ocultar:</span>
-        {areaList.map((a) => {
+        {(gcalConectado ? [...areaList, { key: AREA_GCAL, color: "#4285F4" }] : areaList).map((a) => {
           const on = areaVisible(a.key);
           return (
             <button

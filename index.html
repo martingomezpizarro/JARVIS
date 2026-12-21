@@ -1385,6 +1385,12 @@
       // para poder sumarlos a Mi día / Semana sin traducir nada.
       function normalizar(ev, cal) {
         if (!ev || ev.status === "cancelled" || !ev.start) return null;
+        // Los avisos que el propio Jarvis escribe en el calendario "Jarvis" ya
+        // están en la agenda como objetivo o evento: leerlos los duplicaría.
+        var priv = (ev.extendedProperties && ev.extendedProperties.private) || {};
+        if (Object.keys(priv).some(function (k) { return /^jarvis/i.test(k); })) return null;
+        // Una invitación rechazada no ocupa lugar en el día.
+        if ((ev.attendees || []).some(function (a) { return a.self && a.responseStatus === "declined"; })) return null;
         var todo = !!ev.start.date;
         var ini = todo ? ev.start.date : ev.start.dateTime;
         if (!ini) return null;
@@ -1397,6 +1403,8 @@
           hora: todo ? null : p2(dIni.getHours()) + ":" + p2(dIni.getMinutes()),
           duracion: todo || !fin ? null : Math.max(5, Math.round((new Date(fin) - dIni) / 60000)),
           todoElDia: todo,
+          // Marcado "Disponible" en Google: se muestra, pero no corre la rutina.
+          libre: ev.transparency === "transparent",
           // Fin EXCLUSIVO de un evento de todo el día ("2026-10-12" → termina el 12
           // sin incluirlo). Así un viaje del 10 al 12 aparece el 10 y el 11.
           fechaFin: todo ? ((ev.end && ev.end.date) || null) : null,
@@ -1445,6 +1453,8 @@
         ocupado = true; avisar();
         var desde = new Date(); desde.setHours(0, 0, 0, 0);
         var hasta = new Date(desde); hasta.setDate(hasta.getDate() + DIAS);
+        // Se lee desde el domingo: Semana muestra también los días ya pasados.
+        desde.setDate(desde.getDate() - desde.getDay());
         var rango = "&timeMin=" + encodeURIComponent(desde.toISOString()) + "&timeMax=" + encodeURIComponent(hasta.toISOString());
         return api("users/me/calendarList?minAccessRole=reader&maxResults=50", tok).then(function (lista) {
           var cals = (lista.items || []).filter(function (c) { return c.selected !== false && !c.hidden && !c.deleted; });
@@ -3025,10 +3035,32 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
       };
     });
   }
+  if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
+    window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
+      if (!ev || ev.todoElDia || !ev.hora) return;
+      finales.push({
+        id: "gcal-" + ev.id,
+        hora: ev.hora,
+        duracion: ev.duracion || 30,
+        titulo: ev.titulo,
+        subarea: ev.calendario || "Google Calendar",
+        area: "Google Calendar",
+        tipo: "gcal",
+        prioritario: !ev.libre,
+        libre: !!ev.libre,
+        gcalColor: ev.color || null,
+        calendario: ev.calendario || "",
+        lugar: ev.lugar || "",
+        link: ev.link || "",
+        fecha: ev.fecha,
+        subtareas: []
+      });
+    });
+  }
   const desplazados = [];
   if (semKey) {
-    const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || it.tipo === "custom" && it.origenSemana);
-    const mandan = finales.filter(esDeSemana).map((d) => {
+    const esDeSemana = (it) => !!(it.semanaEditado || it.tipo === "evento" || it.tipo === "gcal" || it.tipo === "custom" && it.origenSemana);
+    const mandan = finales.filter((it) => esDeSemana(it) && !it.libre).map((d) => {
       const a = timeToMinutes(d.hora);
       return { ini: a, fin: a + (d.duracion || 30), titulo: d.titulo };
     });
@@ -3085,26 +3117,6 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
       const lista = delDia[idBase(it.id)];
       if (!lista || !lista.length) return;
       finales[i] = { ...it, subtareas: (it.subtareas || []).concat(lista.map((t) => ({ id: "td-" + t.id, titulo: t.titulo, hecha: !!t.hecha, deDia: true, c: t.c || "" }))) };
-    });
-  }
-  if (opts && opts.gcal && fechaISO && window.JarvisGCal) {
-    window.JarvisGCal.eventosDe(fechaISO).forEach((ev) => {
-      if (!ev || ev.todoElDia || !ev.hora) return;
-      finales.push({
-        id: "gcal-" + ev.id,
-        hora: ev.hora,
-        duracion: ev.duracion || 30,
-        titulo: ev.titulo,
-        subarea: ev.calendario || "Google Calendar",
-        area: "Google Calendar",
-        tipo: "gcal",
-        gcalColor: ev.color || null,
-        calendario: ev.calendario || "",
-        lugar: ev.lugar || "",
-        link: ev.link || "",
-        fecha: ev.fecha,
-        subtareas: []
-      });
     });
   }
   finales.sort((a, b) => timeToMinutes(a.hora) - timeToMinutes(b.hora));
@@ -3410,16 +3422,7 @@ function AssignPopover({ objetivo, onAsignar, onClose }) {
     ))
   ));
 }
-function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: objetivosVistaProp, setObjetivos, onToggleRecurrente, onToggleSubRecurrente, checklists, setChecklists, weekDates, rutinaTick, asignarObjetivo, onEditarBloque, onAgregarBloque, esBloqueHecho, toggleBloqueHecho, taxonomia, cosasDeLaSemana, onDeshacerSemana, onTodoDia }) {
-  const vista = useMemo(
-    () => objetivosVigentes(objetivosVistaProp || objetivos, taxonomia),
-    [objetivosVistaProp, objetivos, taxonomia]
-  );
-  const semKey = semanaKeyDe(now);
-  const fechaSel = useMemo(() => {
-    const i = DIAS.findIndex((d) => d.key === selectedDay);
-    return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
-  }, [selectedDay, weekDates]);
+function useGCalVer() {
   const [gcalVer, setGcalVer] = useState("");
   useEffect(() => {
     if (!window.JarvisGCal) return void 0;
@@ -3439,6 +3442,19 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     const t = setInterval(tocar, 15 * 6e4);
     return () => clearInterval(t);
   }, []);
+  return gcalVer;
+}
+function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: objetivosVistaProp, setObjetivos, onToggleRecurrente, onToggleSubRecurrente, checklists, setChecklists, weekDates, rutinaTick, asignarObjetivo, onEditarBloque, onAgregarBloque, esBloqueHecho, toggleBloqueHecho, taxonomia, cosasDeLaSemana, onDeshacerSemana, onTodoDia }) {
+  const vista = useMemo(
+    () => objetivosVigentes(objetivosVistaProp || objetivos, taxonomia),
+    [objetivosVistaProp, objetivos, taxonomia]
+  );
+  const semKey = semanaKeyDe(now);
+  const fechaSel = useMemo(() => {
+    const i = DIAS.findIndex((d) => d.key === selectedDay);
+    return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
+  }, [selectedDay, weekDates]);
+  const gcalVer = useGCalVer();
   const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
   const gcalTodoElDia = useMemo(
     () => window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaSel).filter((e) => e.todoElDia) : [],
@@ -4289,11 +4305,14 @@ function usePuntero() {
 }
 const SLOT_MIN = 5;
 const SLOT_PX = 5;
+const AREA_GCAL = "Google Calendar";
+const colorBloqueSemana = (b) => b.tipo === "gcal" ? b.gcalColor || "#4285F4" : colorDeSeccion(b.area, b.subarea);
 function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay, setTab, rutinaTick, onEditarBloque, onAgregarBloque, onVolverARutina, asignarObjetivo, setObjetivos, taxonomia, onReiniciarSemana, cuentaSemana, cosasDeLaSemana, onDeshacerSemana }) {
   var _a;
   const objetivos = useMemo(() => objetivosVigentes(objetivosProp, taxonomia), [objetivosProp, taxonomia]);
   const currentDay = currentDayKey(now);
   const semKey = semanaKeyDe(now);
+  const gcalVer = useGCalVer();
   const esMobile = useEsMobile();
   const [diaMobile, setDiaMobile] = useState(currentDay);
   const [editMode, setEditMode] = useState(false);
@@ -4374,7 +4393,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
     return diasOrdenados.map((d) => {
       const iDia = DIAS.findIndex((x) => x.key === d.key);
       const fechaDia = weekDates && weekDates[iDia] ? fechaISOde(weekDates[iDia]) : null;
-      const crudo = buildDayAgenda(d.key, objetivos, semKey, fechaDia);
+      const crudo = buildDayAgenda(d.key, objetivos, semKey, fechaDia, { gcal: true });
       const desplazados = crudo.desplazados || [];
       const agenda = crudo.filter((b) => (b.duracion || 0) > 0).filter((b) => areaVisible(b.area));
       const porInicio = {};
@@ -4406,9 +4425,14 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           if (i > idx) ocupados.add(slots[i]);
         }
       });
-      return { dia: d, agenda, porInicio, ocupados, desplazados };
+      const gcalTodoElDia = window.JarvisGCal && areaVisible(AREA_GCAL) ? window.JarvisGCal.eventosDe(fechaDia).filter((e) => e.todoElDia) : [];
+      return { dia: d, agenda, porInicio, ocupados, desplazados, gcalTodoElDia };
     });
-  }, [objetivos, slots, rutinaTick, slotIdxDe, semKey, areaVisible, weekDates]);
+  }, [objetivos, slots, rutinaTick, slotIdxDe, semKey, areaVisible, weekDates, gcalVer]);
+  const gcalConectado = gcalVer.charAt(0) === "1";
+  const abrirEnGoogle = (b) => {
+    if (b.link) window.open(b.link, "_blank", "noopener");
+  };
   return /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-baseline justify-between flex-wrap gap-2" }, /* @__PURE__ */ React.createElement("h2", { className: "font-serif text-4xl font-extrabold tracking-tight" }, "Semana"), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("p", { className: "text-xs text-neutral-500" }, editMode ? "Click en un bloque \u2192 concretar qu\xE9 hac\xE9s esa franja ESTA semana \xB7 click en una celda vac\xEDa \u2192 crear actividad de ese d\xEDa. Rutina no se toca." : `\u2605 = objetivo o actividad propia: pisa la rutina sin borrarla de su pesta\xF1a. ${punteroFino ? "Arrastr\xE1" : "Toc\xE1"} los objetivos sin fecha del checklist de abajo para agendarlos. Click \u2192 detalle del d\xEDa.`), onReiniciarSemana && /* @__PURE__ */ React.createElement(
     "button",
     {
@@ -4511,7 +4535,7 @@ Queda: la Rutina y los objetivos acoplados a ella.
       onOcultar: null,
       onCancelar: () => setCreando(null)
     }
-  )), esMobile && /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1" }, diasOrdenados.map((d, i) => {
+  )), /* @__PURE__ */ React.createElement(GCalRenglonDia, { todoElDia: [] }), esMobile && /* @__PURE__ */ React.createElement("div", { className: "flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1" }, diasOrdenados.map((d, i) => {
     const fecha = weekDates[DIAS.findIndex((x) => x.key === d.key)];
     const hoy = d.key === currentDay;
     const sel = d.key === diaMobile;
@@ -4539,7 +4563,17 @@ Queda: la Rutina y los objetivos acoplados a ella.
         className: `font-medium border-b border-r last:border-r-0 border-neutral-200 dark:border-neutral-800 py-1.5 px-1 cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800 ${isToday ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300" : "text-neutral-700 dark:text-neutral-300"}`,
         title: d.full
       },
-      d.es.toUpperCase()
+      d.es.toUpperCase(),
+      ((diasData.find((x) => x.dia.key === d.key) || {}).gcalTodoElDia || []).map((e) => /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          key: e.id,
+          className: "truncate text-left font-normal mt-0.5",
+          title: `${e.titulo} \xB7 todo el d\xEDa \xB7 Google Calendar${e.calendario ? " \xB7 " + e.calendario : ""}`,
+          style: { background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), borderRadius: 3, padding: "0 4px", fontSize: 9, lineHeight: "14px" }
+        },
+        e.titulo
+      ))
     );
   }))), /* @__PURE__ */ React.createElement("tbody", null, slots.map((slot) => {
     const esHora = slot.endsWith(":00");
@@ -4579,8 +4613,9 @@ Queda: la Rutina y los objetivos acoplados a ella.
           );
         }
         const rowSpan = bloque.rowSpan || Math.max(1, Math.round((bloque.duracion || SLOT_MIN) / SLOT_MIN));
-        const muerta = areaObsoleta(bloque.area);
-        const color = colorDeSeccion(bloque.area, bloque.subarea);
+        const esGcal = bloque.tipo === "gcal";
+        const muerta = !esGcal && areaObsoleta(bloque.area);
+        const color = colorBloqueSemana(bloque);
         const esObjetivo = bloque.tipo === "objetivo";
         const titulo = bloque.titulo || bloque.subarea;
         const contexto = bloque.subarea && bloque.subarea !== titulo ? bloque.subarea : null;
@@ -4609,7 +4644,9 @@ Queda: la Rutina y los objetivos acoplados a ella.
             rowSpan,
             ...dndProps(dd.dia.key, bloque.slot),
             onClick: () => {
-              if (editMode) {
+              if (editMode && esGcal) {
+                abrirEnGoogle(bloque);
+              } else if (editMode) {
                 setEditando({ dayKey: dd.dia.key, bloque });
                 setCreando(null);
                 window.scrollTo({ top: 0, behavior: "smooth" });
@@ -4639,7 +4676,7 @@ Queda: la Rutina y los objetivos acoplados a ella.
               fontSize: rowSpan <= 3 ? 9 : 11,
               lineHeight: rowSpan <= 3 ? "13px" : 1.2
             },
-            title: (editMode ? `Editar: ${titulo} \u2014 arrastr\xE1 el borde inferior para cambiar la duraci\xF3n` : `${[bloque.subarea, bloque.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" \u203A ")} \xB7 ${bloque.hora} \xB7 ${bloque.duracion} min \xB7 ${bloque.area}`) + (esObjetivo ? `
+            title: (editMode && esGcal ? `${titulo} \xB7 ${bloque.hora} \xB7 se edita en Google Calendar (toc\xE1 para abrirlo)` : editMode ? `Editar: ${titulo} \u2014 arrastr\xE1 el borde inferior para cambiar la duraci\xF3n` : `${[bloque.subarea, bloque.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" \u203A ")} \xB7 ${bloque.hora} \xB7 ${bloque.duracion} min \xB7 ${bloque.area}`) + (esObjetivo ? `
 \u2605 Objetivo semanal \u2014 tiene prioridad sobre la rutina.` : bloque.tipo === "custom" ? `
 Actividad propia de la semana \u2014 pisa la rutina sin borrarla.` : "") + ((bloque.objetivosAcoplados || []).length ? `
 \u25C6 Es tu franja de "${bloque.acopladoDe}": esta semana la us\xE1s para ${bloque.objetivosAcoplados.map((o) => o.titulo).join(" y ")}.` : "") + ((bloque.corridaPor || []).length ? `
@@ -4708,7 +4745,7 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
             st.titulo
           )), subsBloque.length > maxSubs && /* @__PURE__ */ React.createElement("li", { style: { color: "inherit", opacity: 0.6, fontSize: 8, lineHeight: "10px" } }, "+", subsBloque.length - maxSubs, " m\xE1s"))),
           sims.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { position: "absolute", left: SANGRIA, right: 2, top: 0, bottom: 0 } }, sims.map((sim, si) => {
-            const cSim = colorDeSeccion(sim.area, sim.subarea);
+            const cSim = colorBloqueSemana(sim);
             const offset = Math.max(0, timeToMinutes(sim.hora) - inicioMin);
             const top = Math.max(offset === 0 ? 14 : 0, offset / SLOT_MIN * SLOT_PX);
             const alto = Math.max(SLOT_PX * 3, (sim.duracion || SLOT_MIN) / SLOT_MIN * SLOT_PX);
@@ -4723,7 +4760,9 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
                 role: "button",
                 onClick: (e) => {
                   e.stopPropagation();
-                  if (editMode) {
+                  if (editMode && sim.tipo === "gcal") {
+                    abrirEnGoogle(sim);
+                  } else if (editMode) {
                     setEditando({ dayKey: dd.dia.key, bloque: sim });
                     setCreando(null);
                     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -4733,7 +4772,7 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
                   }
                 },
                 className: "cursor-pointer hover:brightness-110",
-                title: `${editMode ? "Editar: " : ""}${[sim.subarea, sim.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" \u203A ")} \xB7 ${sim.hora} \xB7 ${sim.duracion} min \xB7 ${sim.area}`,
+                title: `${editMode ? sim.tipo === "gcal" ? "Abrir en Google: " : "Editar: " : ""}${[sim.subarea, sim.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" \u203A ")} \xB7 ${sim.hora} \xB7 ${sim.duracion} min \xB7 ${sim.area}`,
                 style: {
                   position: "absolute",
                   top: top + 1,
@@ -4752,7 +4791,7 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
                   zIndex: 2
                 }
               },
-              /* @__PURE__ */ React.createElement("div", { className: "truncate", style: { color: "inherit", fontWeight: 600 } }, areaObsoleta(sim.area) ? "\u26A0 " : "", simObj ? "\u2605 " : "", simTitulo),
+              /* @__PURE__ */ React.createElement("div", { className: "truncate", style: { color: "inherit", fontWeight: 600 } }, sim.tipo !== "gcal" && areaObsoleta(sim.area) ? "\u26A0 " : "", simObj ? "\u2605 " : "", simTitulo),
               alto >= 26 && /* @__PURE__ */ React.createElement("div", { className: "truncate", style: { color: "inherit", opacity: 0.8, fontSize: 8, lineHeight: "10px" } }, sim.hora, sim.subarea && sim.subarea !== simTitulo ? ` \xB7 ${sim.subarea}` : "")
             );
           })),
@@ -4794,7 +4833,7 @@ ${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} sub
               resizeInfo.dur !== resizeInfo.origDur ? ` (${resizeInfo.dur > resizeInfo.origDur ? "+" : "\u2212"}${Math.abs(resizeInfo.dur - resizeInfo.origDur)}\u2032)` : ""
             )
           ),
-          editMode && /* @__PURE__ */ React.createElement(
+          editMode && !esGcal && /* @__PURE__ */ React.createElement(
             "div",
             {
               onPointerDown: (e) => startResize(e, dd.dia.key, bloque),
@@ -4906,7 +4945,7 @@ ${punteroFino ? "Arrastr\xE1 a un d\xEDa o a una celda con horario" : "Toc\xE1 p
         }
       )
     );
-  }))), resizeInfo && /* @__PURE__ */ React.createElement("div", { className: "fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-amber-500 text-neutral-950 text-sm font-medium shadow-lg" }, resizeInfo.titulo, ": ", durLabel(resizeInfo.dur)), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-1.5 text-[10px]" }, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 mr-0.5" }, "\xC1reas \u2014 click para mostrar/ocultar:"), areaList.map((a) => {
+  }))), resizeInfo && /* @__PURE__ */ React.createElement("div", { className: "fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-amber-500 text-neutral-950 text-sm font-medium shadow-lg" }, resizeInfo.titulo, ": ", durLabel(resizeInfo.dur)), /* @__PURE__ */ React.createElement("div", { className: "flex flex-wrap items-center gap-1.5 text-[10px]" }, /* @__PURE__ */ React.createElement("span", { className: "text-neutral-400 mr-0.5" }, "\xC1reas \u2014 click para mostrar/ocultar:"), (gcalConectado ? [...areaList, { key: AREA_GCAL, color: "#4285F4" }] : areaList).map((a) => {
     const on = areaVisible(a.key);
     return /* @__PURE__ */ React.createElement(
       "button",

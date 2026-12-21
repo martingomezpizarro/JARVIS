@@ -38,7 +38,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f3d-2026-12-16";
+const VERSION = "claude-f3e-2026-12-21";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
