@@ -4160,7 +4160,7 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
       bloque.tipo !== "gcal" && /* @__PURE__ */ React.createElement(
         Campanita,
         {
-          clave: bloque.tipo === "evento" ? `evt::${bloque.eventoId}` : `${dayKey}::${bloque.id}`,
+          clave: bloque.tipo === "evento" ? `evt::${bloque.eventoId}` : bloque.tipo === "objetivo" && bloque.objetivoId != null ? `obj::${bloque.objetivoId}` : `${dayKey}::${bloque.id}`,
           datos: {
             titulo: bloque.titulo,
             hora: bloque.hora,
@@ -14478,6 +14478,39 @@ function App() {
       delete window.JarvisNotifSaltear;
     };
   }, []);
+  useEffect(() => {
+    if (!loaded || !window.JarvisNotif) return;
+    const N = window.JarvisNotif;
+    const marcas = N.lista() || {};
+    const hoy = fechaISOde(/* @__PURE__ */ new Date());
+    const objVivo = (o) => o && !o.completado && !o.archivado && (o.dia || acoplesDe(o).length > 0);
+    const porId = new Map((objetivos || []).map((o) => [String(o.id), o]));
+    Object.keys(marcas).forEach((k) => {
+      const m = marcas[k] || {};
+      let muerta = false;
+      if (k.indexOf("obj::") === 0) {
+        const id = k.slice(5).split("@")[0];
+        if (id.indexOf("rec-") !== 0) muerta = !objVivo(porId.get(id));
+      } else if (k.indexOf("evt::") === 0) {
+        const e = (EVENTOS || []).find((x) => String(x.id) === k.slice(5));
+        muerta = !e || e.fecha && e.fecha < hoy || m.fecha && m.fecha < hoy;
+      } else if (k.indexOf("::") > 0) {
+        const dia = k.slice(0, k.indexOf("::"));
+        const bid = k.slice(k.indexOf("::") + 2);
+        if (bid.indexOf("obj-") === 0) {
+          const o = porId.get(bid.slice(4));
+          muerta = true;
+          if (objVivo(o) && !marcas[`obj::${o.id}`]) N.marcar(`obj::${o.id}`, m);
+        } else if (bid.indexOf("custom-") === 0) {
+          muerta = !(BLOQUES_CUSTOM[dia] || []).some((b) => b.id === bid);
+        } else if (bid.indexOf("gen-") === 0) {
+          const g = (RUTINA_GENERAL || []).find((x) => x.id === bid.slice(4));
+          muerta = !g || !(g.dias || []).includes(dia);
+        }
+      }
+      if (muerta) N.desmarcar(k);
+    });
+  }, [loaded, objetivos, eventos, rutinaGeneral, rutinaTick]);
   useEffect(() => {
     if (podarSemanaVencida(now) > 0) setRutinaTick((t) => t + 1);
   }, [now]);
