@@ -695,7 +695,10 @@
 
       // Preferencias de ESTE aparato: no se sincronizan a propósito.
       // (el celular quiere la barra cerrada y la compu abierta)
-      var SOLO_LOCAL = { "martin:tema": 1, "martin:sidebar": 1, "martin:header": 1, "martin:notif_avisadas": 1 };
+      // Tampoco la vista elegida en cada pestaña: la Tabla sirve en la compu y
+      // no en el celular, así que cada aparato recuerda la suya.
+      var SOLO_LOCAL = { "martin:tema": 1, "martin:sidebar": 1, "martin:header": 1, "martin:notif_avisadas": 1,
+        "martin:sem_vista": 1, "martin:lp_vista": 1, "martin:lp_vista2": 1, "martin:lp_area": 1, "martin:tour_visto": 1 };
       var META = "jarvis:syncmeta";     // clave -> marca de tiempo del último cambio local
       var DEV = "jarvis:deviceId";
       var LIMITE = 900 * 1024;          // un documento de Firestore aguanta 1 MiB
@@ -731,18 +734,115 @@
       var ref = null, sucios = {}, timer = null, ultimoLocal = 0, aplicando = false, montado = false;
       var recargaPedida = false;
 
+      // ------------------------------------------------- fusión de tres puntas
+      // (2026-12-21) Cada dato es una LISTA ENTERA (todos los objetivos, todos
+      // los eventos…). Con "gana el último que escribió", tildar algo en el
+      // celular con datos de hace una hora borraba lo hecho mientras tanto en la
+      // compu o por Claude. Ahora se compara contra el punto de partida común
+      // (`base`) y se suman los cambios de los dos: elemento por elemento (por
+      // id) en las listas y clave por clave en los mapas. Sólo si los dos
+      // tocaron EXACTAMENTE el mismo campo gana el cambio local.
+      function igual(a, b) { return a === b || JSON.stringify(a) === JSON.stringify(b); }
+      function esObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
+      function porId(arr) {
+        var m = new Map();
+        for (var i = 0; i < arr.length; i++) {
+          if (!esObj(arr[i]) || arr[i].id == null || m.has(String(arr[i].id))) return null;
+          m.set(String(arr[i].id), arr[i]);
+        }
+        return m;
+      }
+      function fusionar(b, r, l) {
+        if (igual(l, b)) return r;
+        if (igual(r, b) || igual(r, l)) return l;
+        if (l === undefined) return r;
+        if (r === undefined) return l;
+        if (Array.isArray(r) && Array.isArray(l)) {
+          var bb = Array.isArray(b) ? b : [];
+          var mb = porId(bb), mr = porId(r), ml = porId(l), out = [];
+          if (mb && mr && ml) {
+            ml.forEach(function (x, id) {
+              if (mr.has(id)) out.push(fusionar(mb.get(id), mr.get(id), x));
+              else if (!mb.has(id) || !igual(x, mb.get(id))) out.push(x);     // nuevo acá, o editado acá y borrado allá
+            });
+            mr.forEach(function (x, id) { if (!ml.has(id) && (!mb.has(id) || !igual(x, mb.get(id)))) out.push(x); });
+            return out;
+          }
+          var plano = function (arr) { return arr.every(function (x) { return x === null || typeof x !== "object"; }); };
+          if (plano(bb) && plano(r) && plano(l)) {
+            return l.filter(function (x) { return r.indexOf(x) !== -1 || bb.indexOf(x) === -1; })
+              .concat(r.filter(function (x) { return l.indexOf(x) === -1 && bb.indexOf(x) === -1; }));
+          }
+          return l;
+        }
+        if (esObj(r) && esObj(l)) {
+          var o = {}, base = esObj(b) ? b : {};
+          Object.keys(Object.assign({}, r, l)).forEach(function (k) {
+            var v = fusionar(base[k], r[k], l[k]);
+            if (v !== undefined) o[k] = v;
+          });
+          return o;
+        }
+        return l;
+      }
+      // Lo mismo sobre los textos guardados. Lo que no se puede leer: gana lo local.
+      function fusionarTexto(b, r, l) {
+        if (l === b) return r;
+        if (r === b || r === l) return l;
+        try { return JSON.stringify(fusionar(b == null ? undefined : JSON.parse(b), JSON.parse(r), JSON.parse(l))); }
+        catch (_) { return l; }
+      }
+
+      // `bases`: por cada dato con cambios locales SIN SUBIR, cómo estaba en la
+      // nube antes de tocarlo ({ v, t }). Se guarda en el navegador: si la app
+      // se cierra antes de subir, al volver a abrir se fusiona igual.
+      var BASES = "jarvis:bases";
+      function bases() { try { return JSON.parse(localStorage.getItem(BASES) || "{}"); } catch (_) { return {}; } }
+      function guardarBases(b) {
+        try { if (Object.keys(b).length) localStorage.setItem(BASES, JSON.stringify(b)); else localStorage.removeItem(BASES); } catch (_) {}
+      }
+      // `pantalla`: datos que llegaron de otro aparato con la app YA dibujada.
+      // Hasta que se recargue, React sigue creyendo en el valor viejo: se anota
+      // cuál es, para fusionar lo que guarde en ese rato en vez de pisar.
+      var pantalla = {};
+
       // ------------------------------------------- enganche con storage.set
       // Todo el dashboard guarda por acá, así que es el único lugar donde hay
       // que enterarse de que algo cambió.
-      function marcar(k) {
+      function marcar(k, previo) {
         if (aplicando || !esDato(k)) return;
-        var m = meta(); m[k] = Date.now(); guardarMeta(m);
+        var m = meta(), b = bases();
+        if (!b[k]) { b[k] = { v: previo == null ? null : previo, t: m[k] || 0 }; guardarBases(b); }
+        m[k] = Math.max(Date.now(), (m[k] || 0) + 1); guardarMeta(m);
         sucios[k] = true; ultimoLocal = Date.now();
         programarSubida(1500);
       }
       var setOrig = window.storage.set, remOrig = window.storage.remove;
-      window.storage.set = function (k, v) { var r = setOrig.call(window.storage, k, v); marcar(k); return r; };
-      window.storage.remove = function (k) { var r = remOrig.call(window.storage, k); marcar(k); return r; };
+      window.storage.set = function (k, v) {
+        var previo = localStorage.getItem(k);
+        if (esDato(k) && typeof pantalla[k] === "string" && previo !== null) {
+          var fus = fusionarTexto(pantalla[k], previo, v);
+          pantalla[k] = v;
+          v = fus;
+        }
+        // Guardar lo mismo que ya había NO es un cambio. Sin esto, con sólo
+        // abrir la app se re-sellaban con fecha de hoy los tildes, los horarios
+        // y las checklists de hace días, y le ganaban a lo nuevo de la nube.
+        if (previo === v) return Promise.resolve();
+        var r = setOrig.call(window.storage, k, v); marcar(k, previo); return r;
+      };
+      window.storage.remove = function (k) {
+        var previo = localStorage.getItem(k);
+        if (previo === null) return Promise.resolve();
+        var r = remOrig.call(window.storage, k); marcar(k, previo); return r;
+      };
+      // El mismo Jarvis abierto en dos pestañas del navegador: lo que guarda una
+      // le llega a la otra por este evento.
+      window.addEventListener("storage", function (e) {
+        if (!montado || !esDato(e.key) || e.newValue === e.oldValue) return;
+        if (pantalla[e.key] === undefined && e.oldValue !== null) pantalla[e.key] = e.oldValue;
+        pedirRecarga();
+      });
 
       function programarSubida(ms) {
         if (!ref) return;
@@ -751,58 +851,122 @@
       }
 
       // ------------------------------------------------------------- subir
+      // En una TRANSACCIÓN: se lee la nube, se fusiona y se escribe en un solo
+      // paso. Si otro aparato escribió en el medio, Firestore reintenta solo.
+      var subiendo = false;
       function subir() {
         if (!ref) return;
+        if (subiendo) { programarSubida(1000); return; }
         var claves = Object.keys(sucios);
         if (!claves.length) { if (estado.fase === "subiendo") fase("ok"); return; }
-        sucios = {};
-        var m = meta(), datos = {}, peso = 0;
-        claves.forEach(function (k) {
-          var v = localStorage.getItem(k);
-          var t = m[k] || Date.now();
-          if (v === null) datos[k] = { borrado: true, t: t };
-          else { datos[k] = { v: v, t: t }; peso += v.length; }
-        });
+        var peso = 0;
+        clavesLocales().forEach(function (k) { peso += (localStorage.getItem(k) || "").length; });
         if (peso > LIMITE) {
           fase("error", "Los datos superan el límite de 1 MB por documento");
           return;
         }
+        sucios = {};
+        subiendo = true;
         estado.pendientes = claves.length;
         fase("subiendo");
-        ref.set({ datos: datos, device: deviceId(), updatedAt: Date.now() }, { merge: true })
-          .then(function () {
-            estado.pendientes = 0; estado.ultima = new Date(); fase("ok");
-          })
-          .catch(function (e) {
-            claves.forEach(function (k) { sucios[k] = true; });
-            fase("error", (e && e.message) || "no pude guardar");
-            programarSubida(8000);
+        var hechos = {};
+        db.runTransaction(function (tx) {
+          return tx.get(ref).then(function (snap) {
+            var remoto = ((snap && snap.exists && snap.data()) || {}).datos || {};
+            var m = meta(), b = bases(), datos = {};
+            hechos = {};
+            claves.forEach(function (k) {
+              var local = localStorage.getItem(k), rem = remoto[k], ba = b[k];
+              var t = Math.max(m[k] || Date.now(), ((rem && rem.t) || 0) + 1);
+              var v = local;
+              if (v !== null && rem && ba && !rem.borrado && typeof rem.v === "string" && (rem.t || 0) > (ba.t || 0)) {
+                v = fusionarTexto(ba.v, rem.v, local);
+              }
+              hechos[k] = { local: local, v: v, t: t };
+              // `borrado: false` explícito: la escritura se MEZCLA con lo que hay,
+              // y sin esto un dato borrado y vuelto a crear seguía "borrado".
+              datos[k] = v === null ? { borrado: true, t: t } : { v: v, t: t, borrado: false };
+            });
+            tx.set(ref, { datos: datos, device: deviceId(), updatedAt: Date.now() }, { merge: true });
           });
+        }).then(function () {
+          var m = meta(), b = bases(), llego = 0;
+          Object.keys(hechos).forEach(function (k) {
+            var h = hechos[k], ahora = localStorage.getItem(k);
+            if (ahora === h.local) {
+              // Nadie tocó el dato mientras subía: queda igual a la nube.
+              delete b[k]; m[k] = h.t;
+              if (h.v !== h.local && h.v !== null) {
+                if (montado && pantalla[k] === undefined) pantalla[k] = h.local;
+                try { localStorage.setItem(k, h.v); } catch (_) {}
+                llego++;
+              }
+            } else {
+              b[k] = { v: h.v, t: h.t };
+              if (h.v !== h.local && h.v !== null && ahora !== null) {
+                var f = fusionarTexto(h.local, h.v, ahora);
+                if (montado && pantalla[k] === undefined) pantalla[k] = ahora;
+                try { localStorage.setItem(k, f); } catch (_) {}
+                llego++;
+              }
+              m[k] = Math.max(Date.now(), h.t + 1); sucios[k] = true;
+            }
+          });
+          guardarMeta(m); guardarBases(b);
+          subiendo = false; estado.pendientes = 0; estado.ultima = new Date(); fase("ok");
+          if (Object.keys(sucios).length) programarSubida(600);
+          if (llego && montado) pedirRecarga();
+        }).catch(function (e) {
+          subiendo = false;
+          claves.forEach(function (k) { sucios[k] = true; });
+          var sinSenal = navigator.onLine === false || (e && e.code === "unavailable");
+          fase("error", sinSenal ? "Sin conexión: los cambios quedan guardados acá y se suben solos" : ((e && e.message) || "no pude guardar"));
+          programarSubida(sinSenal ? 20000 : 8000);
+        });
       }
+      window.addEventListener("online", function () { if (Object.keys(sucios).length) programarSubida(500); });
+      // Al salir de la app no se espera el segundo y medio: se sube ya.
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden && Object.keys(sucios).length) { clearTimeout(timer); subir(); }
+      });
 
       // --------------------------------------------------------- reconciliar
       // Compara lo que hay en la nube con lo que hay acá, DATO POR DATO.
       // Devuelve cuántos datos cambiaron localmente (para decidir si recargar).
       function reconciliar(remoto) {
         remoto = remoto || {};
-        var m = meta(), cambios = 0, subirAhora = {};
+        var m = meta(), b = bases(), cambios = 0, subirAhora = {};
+        function poner(k, v) {
+          var previo = localStorage.getItem(k);
+          if (previo === v) return;
+          if (montado && previo !== null && pantalla[k] === undefined) pantalla[k] = previo;
+          if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+          cambios++;
+        }
 
         // 1) bajar lo que en la nube es más nuevo
         Object.keys(remoto).forEach(function (k) {
           if (!esDato(k)) return;
           var r = remoto[k];
           if (!r || typeof r.t !== "number") return;
-          if (r.t <= (m[k] || 0)) return;
           aplicando = true;
           try {
-            if (r.borrado) {
-              if (localStorage.getItem(k) !== null) { localStorage.removeItem(k); cambios++; }
-            } else if (typeof r.v === "string") {
-              if (localStorage.getItem(k) !== r.v) { localStorage.setItem(k, r.v); cambios++; }
+            if (b[k]) {
+              // Hay cambios de acá sin subir: si la nube también cambió desde el
+              // punto de partida, se fusionan; si no, los sube el paso 2.
+              var local = localStorage.getItem(k);
+              if (r.t > (b[k].t || 0) && !r.borrado && typeof r.v === "string" && local !== null) {
+                poner(k, fusionarTexto(b[k].v, r.v, local));
+                b[k] = { v: r.v, t: r.t };
+                m[k] = Math.max(m[k] || 0, r.t + 1);
+              }
+            } else if (r.t > (m[k] || 0)) {
+              if (r.borrado) poner(k, null);
+              else if (typeof r.v === "string") poner(k, r.v);
+              m[k] = r.t;
             }
           } catch (_) {}
           aplicando = false;
-          m[k] = r.t;
         });
 
         // 2) subir lo que acá es más nuevo (o lo que la nube nunca vio)
@@ -810,6 +974,7 @@
           if (m[k] == null) m[k] = Date.now();   // primer arranque: se adopta lo que ya había
           var r = remoto[k];
           if (!r || (r.t || 0) < m[k]) subirAhora[k] = true;
+          else if (b[k]) delete b[k];            // la nube ya lo tiene
         });
 
         // 3) borrados hechos acá que la nube todavía no sabe
@@ -820,7 +985,7 @@
           if (r && !r.borrado && (r.t || 0) < m[k]) subirAhora[k] = true;
         });
 
-        guardarMeta(m);
+        guardarMeta(m); guardarBases(b);
         var pend = Object.keys(subirAhora);
         if (pend.length) {
           pend.forEach(function (k) { sucios[k] = true; });
@@ -842,8 +1007,13 @@
           // también cuenta el lápiz sobre una nota (no pasa por storage.set)
           var recien = (Date.now() - Math.max(ultimoLocal, window.__jarvisUltimoToque || 0)) < 6000;
           var vencido = (Date.now() - desde) > 30000;   // tope: no esperar para siempre
-          if (escribiendo || (recien && !vencido)) { setTimeout(intentar, 2000); return; }
+          // Primero termina de subir lo de acá; recién después se recarga.
+          var porSubir = (subiendo || Object.keys(sucios).length > 0) && navigator.onLine !== false;
+          if (escribiendo || ((recien || porSubir) && !vencido)) { setTimeout(intentar, 2000); return; }
           fase("bajando");
+          // Se vuelve a la misma pestaña y a la misma altura: la recarga no
+          // tiene que mandar a nadie de vuelta a "Mi día".
+          try { sessionStorage.setItem("jarvis:volver", JSON.stringify({ tab: window.__jarvisTab || "", y: window.scrollY || 0 })); } catch (_) {}
           setTimeout(function () { location.reload(); }, 250);
         })();
       }
@@ -1013,7 +1183,7 @@
           if (esDato(k)) fuera.push(k);
         }
         fuera.forEach(function (k) { try { localStorage.removeItem(k); } catch (_) {} });
-        try { localStorage.removeItem(META); } catch (_) {}
+        try { localStorage.removeItem(META); localStorage.removeItem(BASES); } catch (_) {}
         sucios = {};
         return fuera.length;
       }
@@ -1085,6 +1255,7 @@
           datos[k] = { v: v, t: t };
         });
         guardarMeta(m);
+        guardarBases({});
         sucios = {};
         marcarReset(t);
         return ref.set({ datos: datos, device: deviceId(), updatedAt: t, reset: t });
@@ -1208,8 +1379,8 @@
             cerrarLogin();
             fase("ok");
 
-            ref.onSnapshot(function (snap) {
-              var d = (snap && snap.exists && snap.data()) || {};
+            // Aplica un documento de la nube sobre este aparato.
+            function recibir(d) {
               var propio = d.device === deviceId();
               // Otro aparato reemplazó el documento entero ("mis datos son la
               // verdad"): acá se tira todo lo local y se baja de cero. Sin esto,
@@ -1220,11 +1391,22 @@
                 marcarReset(d.reset);
                 console.log("[Jarvis] otro aparato purgó la nube: descarté " + borradas + " datos locales y bajo todo de cero.");
               }
-              var cambios = reconciliar(d.datos || {});
+              return reconciliar(d.datos || {});
+            }
+
+            // ANTES de dibujar nada se baja lo nuevo. Antes la app se montaba con
+            // lo viejo de este aparato, lo volvía a guardar con fecha de ahora y
+            // así le ganaba a lo que se había hecho en los otros.
+            if (docNube) { try { recibir(docNube); } catch (e) { console.warn("[Jarvis] no pude aplicar la nube al abrir:", e); } }
+
+            ref.onSnapshot(function (snap) {
+              var cambios = recibir((snap && snap.exists && snap.data()) || {});
               estado.ultima = new Date();
               if (estado.fase !== "subiendo") fase("ok");
-              // Si llegaron datos de OTRO aparato hay que redibujar todo.
-              if (cambios > 0 && montado && !propio) pedirRecarga();
+              // Si algo cambió de verdad hay que redibujar, sin importar quién
+              // firmó último: un documento firmado por este aparato puede traer
+              // también lo de otro.
+              if (cambios > 0 && montado) pedirRecarga();
             }, function (e) {
               fase("error", (e && e.message) || "se cortó la conexión");
             });
@@ -1318,6 +1500,8 @@
         forzar: function () { adoptarTodo(); },
         montado: function () { montado = true; },
         subirYa: function () { clearTimeout(timer); subir(); },
+        // Llegaron datos de otro aparato y la pantalla todavía muestra los viejos.
+        recargaPendiente: function () { return recargaPedida; },
         // Las notas a mano viven en la subcolección jarvis/{uid}/notas: pesan
         // demasiado para el documento principal (tope de 1 MB en total).
         docRef: function () { return ref; }
@@ -1777,7 +1961,10 @@
         if (!m || !m.hora) return null;
         // Una recurrente MENSUAL avisa el día N de CADA mes: no tiene fecha fija
         // (como un evento) ni día de la semana (como la rutina).
-        if (m.diaMes) { if (new Date().getDate() !== +m.diaMes) return null; }
+        if (m.diaMes) {
+          var hoyD = new Date();
+          if (hoyD.getDate() !== Math.min(+m.diaMes, new Date(hoyD.getFullYear(), hoyD.getMonth() + 1, 0).getDate())) return null;
+        }
         else if (m.fecha) { if (m.fecha !== f) return null; }
         else if (m.dia !== hk) return null;
         var ant = (m.ant === 0 || m.ant) ? +m.ant : antGral;
@@ -3068,7 +3255,9 @@ function buildDayAgenda(dayKey, objetivos, semKey, fechaISO, opts) {
   // aparte ni le tapa el lugar a nada. Más abajo (paso 6.7) le pone su nombre
   // al bloque de rutina al que se acopló, que es lo que Martín quiere ver.
   objetivos
-    .filter((o) => o.dia === dayKey && o.hora && !o.completado && !o.archivado && !acopleVigente(o))
+    // `conCumplidos` (Mi día): lo tachado queda a la vista, tachado, como el resto
+    // de los bloques. En Semana desaparece al instante, como siempre.
+    .filter((o) => o.dia === dayKey && o.hora && (!o.completado || (opts && opts.conCumplidos)) && !o.archivado && !acopleVigente(o))
     .forEach((o) => {
       items.push({
         id: `obj-${o.id}`,
@@ -3450,6 +3639,37 @@ function podarSemanaVencida(ahora) {
   return ovr + propias;
 }
 
+// ── ¿Una marca de la campanita todavía tiene algo vivo detrás? ──────────────
+// Regla única, usada por la app (que borra las muertas) y por el cerebro (que
+// manda el push con la app cerrada). Las marcas son una foto tomada al marcar:
+// sin esto, lo archivado seguía sonando todas las semanas ("Reunión Merken").
+// ctx = { objetivos, recurrentes, hoy: "AAAA-MM-DD" }
+function marcaViva(clave, m, ctx) {
+  const k = String(clave), corte = k.indexOf("::");
+  if (corte < 0) return true;
+  const pref = k.slice(0, corte);
+  let id = k.slice(corte + 2);
+  if (pref === "prueba") return true;
+  if (pref === "evt") {
+    const e = (EVENTOS || []).find((x) => String(x.id) === id);
+    return !!e && !e.hecho && !(e.fecha && e.fecha < ctx.hoy);
+  }
+  // "Lunes::obj-<id>" es la clave vieja de la campanita de Mi día.
+  const esObj = pref === "obj" || id.indexOf("obj-") === 0;
+  if (esObj) {
+    id = pref === "obj" ? id.split("@")[0] : id.slice(4);
+    if (id.indexOf("rec-") === 0) return (ctx.recurrentes || []).some((r) => "rec-" + r.id === id);
+    const o = (ctx.objetivos || []).find((x) => String(x.id) === id);
+    return !!o && !o.completado && !estaArchivado(o) && !!(o.dia || acoplesDe(o).length);
+  }
+  if (id.indexOf("custom-") === 0) return (BLOQUES_CUSTOM[pref] || []).some((b) => b.id === id);
+  if (id.indexOf("gen-") === 0) {
+    const g = (RUTINA_GENERAL || []).find((x) => "gen-" + x.id === id);
+    return !!g && (g.dias || []).indexOf(pref) !== -1;
+  }
+  return true;                       // rutina base: no hay con qué verificarla
+}
+
 // ── Cruces de horario de un día ─────────────────────────────────────────────
 // Devuelve TODOS los pares de actividades que ocupan la misma franja. Es lo
 // único que hace la app con una superposición: contarla y avisarla. Nunca
@@ -3573,11 +3793,18 @@ function esHuerfanoObj(o, vig) {
 }
 
 // Lo que de verdad tiene que verse en las vistas de la semana: sin huérfanos.
-function objetivosVigentes(objetivos, taxonomia) {
+// ¿Está en el Archivo? Una sola regla para toda la app y para el conector:
+// archivado a mano, o cumplido en una semana anterior (se archiva solo).
+function estaArchivado(o, ahora) {
+  if (!o) return true;
+  return !!o.archivado || !!(o.completado && !o.esRecurrente && o.fecha_completado && o.fecha_completado < semanaKeyDe(ahora || new Date()));
+}
+
+function objetivosVigentes(objetivos, taxonomia, ahora) {
   // Un objetivo ARCHIVADO no existe para la agenda: no se ve en Obj. semanales,
   // así que tampoco puede aparecer en Semana ni en Mi día aunque conserve el
   // día/hora que tenía cuando se lo agendó (era la fuga de "Terminar regalo").
-  const lista = (objetivos || []).filter((o) => o && !o.archivado);
+  const lista = (objetivos || []).filter((o) => o && !estaArchivado(o, ahora));
   const vig = vigenciaDeTaxonomia(taxonomia);
   if (!vig.hay) return lista;
   // Los recurrentes se administran en Organizar y no aparecen en el Archivo de
@@ -3604,6 +3831,21 @@ function agruparPorSubarea(lista) {
 
 // Convierte RECURRENTES (semanal/mensual con día del mes) en objetivos sintéticos
 // ubicados en la semana actual, para que aparezcan en Mi día / Semana / Organizar.
+// Día `dia` del mes dentro del mes de `fecha`: el 31 en un mes de 30 es el
+// último día (antes una recurrente del 29, 30 o 31 directamente se salteaba).
+function diaDelMes(fecha, dia) {
+  return Math.min(Number(dia), new Date(fecha.getFullYear(), fecha.getMonth() + 1, 0).getDate());
+}
+// Período al que pertenece el tilde de una recurrente. Una mensual que cae en la
+// semana en curso usa el mes de ESE día: en la semana del 27/12 al 2/1, la del
+// día 1 es la de enero, no la de diciembre que ya estaba tachada.
+function periodoRec(r, now) {
+  const n = now || new Date();
+  if (r.frecuencia === "semanal") return weekKeyOf(n);
+  const f = r.dia_mes ? getWeekDates(n).find((d) => d.getDate() === diaDelMes(d, r.dia_mes)) : null;
+  return monthKeyOf(f || n);
+}
+
 function recurrentesComoObjetivos(recs, now) {
   const n = now || new Date();
   const weekDates = getWeekDates(n);
@@ -3612,7 +3854,7 @@ function recurrentesComoObjetivos(recs, now) {
     // El tilde de cada subtarea vive DENTRO de la recurrente y por PERÍODO
     // (mes o semana, igual que `completadas`): al empezar el mes nuevo la
     // checklist vuelve a estar vacía sola, sin borrar nada.
-    const per = r.frecuencia === "semanal" ? weekKeyOf(n) : monthKeyOf(n);
+    const per = periodoRec(r, n);
     const hechas = (r.subs_hechas && r.subs_hechas[per]) || {};
     const base = {
       id: "rec-" + r.id,
@@ -3631,12 +3873,12 @@ function recurrentesComoObjetivos(recs, now) {
       esRecurrente: true,
     };
     if (r.frecuencia === "mensual" && r.dia_mes) {
-      const idx = weekDates.findIndex((d) => d.getDate() === Number(r.dia_mes));
+      const idx = weekDates.findIndex((d) => d.getDate() === diaDelMes(d, r.dia_mes));
       out.push({
         ...base,
         dia: idx >= 0 ? DIAS[idx].key : null,
         recurrencia: "mensual",
-        completado: !!(r.completadas && r.completadas[monthKeyOf(n)]),
+        completado: !!(r.completadas && r.completadas[per]),
       });
     } else if (r.frecuencia === "semanal") {
       // Una recurrente semanal con día asignado cae TODAS las semanas: es la
@@ -3646,7 +3888,7 @@ function recurrentesComoObjetivos(recs, now) {
         ...base,
         dia: r.dia_semana || null,
         recurrencia: "semanal",
-        completado: !!(r.completadas && r.completadas[weekKeyOf(n)]),
+        completado: !!(r.completadas && r.completadas[per]),
       });
     }
   });
@@ -3843,7 +4085,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
   }, [selectedDay, weekDates]);
   const gcalVer = useGCalVer();
-  const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
+  const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true, conCumplidos: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
   const gcalTodoElDia = useMemo(
     () => (window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaSel).filter((e) => e.todoElDia) : []),
     [fechaSel, gcalVer]
@@ -3877,7 +4119,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   const dayIdx = DIAS.findIndex((d) => d.key === selectedDay);
   const dateObj = weekDates[dayIdx];
 
-  const urgentesSinHorario = objetivos.filter(
+  const urgentesSinHorario = vista.filter(
     (o) => o.prioridad === "urgente" && !o.completado && (!o.dia || o.dia === selectedDay) && !o.hora
   );
   // Todas las demás tareas del día con día asignado pero sin hora, agrupadas por subárea
@@ -4161,10 +4403,10 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
                 <input
                   type="checkbox"
                   checked={o.completado || false}
-                  onChange={() => toggleObjetivoCompletado(o.id)}
+                  onChange={() => toggleSinHorario(o)}
                   className="mt-1 w-4 h-4 accent-red-600 cursor-pointer shrink-0"
                 />
-                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleObjetivoCompletado(o.id)}>
+                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleSinHorario(o)}>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <AreaIcon area={o.categoria} size={12} />
                     <span className="text-[11px] font-medium" style={{ color: getAreaColor(o.categoria) }}>
@@ -4829,7 +5071,7 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
       <BloqueEditForm
         inicial={bloque}
         esCustom={esDeSemana}
-        notifClave={dayKey ? `${dayKey}::${bloque.id}` : null}
+        notifClave={!dayKey ? null : bloque.tipo === "evento" ? `evt::${bloque.eventoId}` : bloque.tipo === "objetivo" ? `obj::${bloque.objetivoId}` : `${dayKey}::${bloque.id}`}
         notifDia={dayKey}
         alcanceSemanal={!esDeSemana}
         onGuardar={(c) => { onEditar(c); setEditando(false); }}
@@ -5194,15 +5436,25 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
   // Franjas de 5 minutos desde 07:00 hasta 23:55. La rutina real no cae en
   // múltiplos de 15 (07:45, 22:50, 23:05), así que la grilla tiene que ser
   // suficientemente fina para ubicar cada actividad donde de verdad empieza.
+  // Arranca a las 7, o antes si esa semana hay algo más temprano: lo de las 6:30
+  // se dibujaba como si fuera a las 7 y tapaba lo que de verdad empezaba a las 7.
+  const horaIni = useMemo(() => {
+    let min = 7 * 60;
+    DIAS.forEach((d, i) => {
+      const f = weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
+      buildDayAgenda(d.key, objetivos, semKey, f, { gcal: true }).forEach((b) => { if (b.hora) min = Math.min(min, timeToMinutes(b.hora)); });
+    });
+    return Math.max(0, Math.floor(min / 60));
+  }, [objetivos, rutinaTick, semKey, weekDates]);
   const slots = useMemo(() => {
     const arr = [];
-    for (let h = 7; h <= 23; h++) {
+    for (let h = horaIni; h <= 23; h++) {
       for (let m = 0; m < 60; m += SLOT_MIN) {
         arr.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
       }
     }
     return arr;
-  }, []);
+  }, [horaIni]);
 
   // Orden de días estilo Sheets: DOM, LUN, MAR, MIÉ, JUE, VIE, SÁB
   const ORDEN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -5216,7 +5468,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
   // 15' que la contiene, y se recorta al rango visible (07:00–23:45).
   const slotIdxDe = useCallback((hora) => {
     const m = timeToMinutes(hora || "07:00");
-    return Math.max(0, Math.min(slots.length - 1, Math.floor((m - 7 * 60) / SLOT_MIN)));
+    return Math.max(0, Math.min(slots.length - 1, Math.floor((m - horaIni * 60) / SLOT_MIN)));
   }, [slots]);
 
   // Para cada día: agenda + mapa {franja → bloque} + set de franjas "ocupadas" por bloques que empezaron antes
@@ -6042,12 +6294,8 @@ function ObjetivosSemanales({ objetivos, setObjetivos, asignarObjetivo, setTab, 
   // semana. (De Semana sí desaparece al instante, como hasta ahora.)
   // Lo cumplido en SEMANAS ANTERIORES se archiva solo: la lista viva muestra el
   // logro de esta semana, no el historial entero.
-  const inicioSemanaISO = useMemo(() => {
-    const d = getInicioDeSemana(new Date());
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }, []);
-  const yaArchivado = (o) =>
-    !!o.archivado || (o.completado && o.fecha_completado && o.fecha_completado < inicioSemanaISO);
+  const inicioSemanaISO = semanaKeyDe(new Date());
+  const yaArchivado = (o) => estaArchivado(o);
 
   const { activos, cumplidosVivos, archivados, huerfanos } = useMemo(() => {
     const a = [], cv = [], ar = [], h = [];
@@ -9189,8 +9437,10 @@ function descargarArchivo(texto, filename, mime) {
   URL.revokeObjectURL(url);
 }
 
+// En hora LOCAL. Con toISOString (UTC), en Argentina a partir de las 21:00 ya
+// era "mañana": lo tildado a la noche quedaba con la fecha del día siguiente.
 function hoyISO() {
-  return new Date().toISOString().slice(0, 10);
+  return fechaISOde(new Date());
 }
 
 // Clave de semana: "2026-W28" (semana que empieza el domingo)
@@ -9224,7 +9474,7 @@ function materializarRecurrencia(objs, now) {
   return objs.map((o) => {
     if (o.recurrencia === "mensual" && o.fecha_mes) {
       const diaMes = parseInt(String(o.fecha_mes).slice(8, 10), 10);
-      const idx = weekDates.findIndex((d) => d.getDate() === diaMes);
+      const idx = weekDates.findIndex((d) => d.getDate() === diaDelMes(d, diaMes));
       return { ...o, dia: idx >= 0 ? DIAS[idx].key : null };
     }
     return o;
@@ -9271,7 +9521,7 @@ function PanelRecurrentes({ now, recs, setRecs, objetivos, taxonomia }) {
 
   const wk = weekKeyOf(now);
   const mo = monthKeyOf(now);
-  const periodo = (r) => (r.frecuencia === "mensual" ? mo : wk);
+  const periodo = (r) => periodoRec(r, now);
   const hecha = (r) => !!(r.completadas && r.completadas[periodo(r)]);
   const subHecha = (r, sid) => !!((r.subs_hechas || {})[periodo(r)] || {})[sid];
 
@@ -9640,7 +9890,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
   function exportarPlan() {
     const plan = {
       generated_at: new Date().toISOString(),
-      semana_inicio: weekDates[0].toISOString().slice(0, 10),
+      semana_inicio: fechaISOde(weekDates[0]),
       dias: {},
       sin_asignar: pendientes.filter((o) => !o.dia).map((o) => ({ id: o.id, categoria: o.categoria, tarea: o.tarea || o.subseccion || o.seccion, prioridad: o.prioridad })),
     };
@@ -9689,7 +9939,7 @@ function OrganizarSemana({ objetivos, objetivosVista, asignarObjetivo, now, week
       if (ev && ev.fecha === iso) out.push({ ...ev, esEvento: true });
     });
     (recurrentes || []).forEach((r) => {
-      const cae = (r.frecuencia === "mensual" && r.dia_mes && Number(r.dia_mes) === dom)
+      const cae = (r.frecuencia === "mensual" && r.dia_mes && diaDelMes(date, r.dia_mes) === dom)
         || (r.frecuencia === "semanal" && r.dia_semana && r.dia_semana === wkd);
       if (cae) {
         out.push({ id: "rec-" + r.id + "-" + dom, categoria: r.categoria, seccion: r.seccion || "Recurrente", subseccion: r.subseccion || "", tarea: r.tarea || r.titulo || "", hora: r.hora || null, esRecurrente: true });
@@ -11574,6 +11824,22 @@ function MoverAPanelLP({ titulo, opciones, onElegir, onCancelar }) {
 // ----------------------------------------------------------------------------
 // ORGANIZACIÓN — áreas, secciones y subsecciones (reemplaza a TaxonomiaEditor)
 // ----------------------------------------------------------------------------
+// Nombre de un área / sección / subsección. Se confirma al salir del campo o con
+// Enter, no letra por letra: el nombre viaja a la rutina, los objetivos y los
+// eventos, y a mitad de tipeo podía coincidir con el de otra.
+function LpNombre({ valor, onGuardar, otros, crudo, ...resto }) {
+  const [txt, setTxt] = useState(valor || "");
+  useEffect(() => { setTxt(valor || ""); }, [valor]);
+  const cerrar = () => {
+    const n = txt.trim();
+    if (!n || n === valor || (otros || []).some((x) => x !== valor && x.toLowerCase() === n.toLowerCase())) { setTxt(valor || ""); return; }
+    onGuardar(n);
+  };
+  const props = { ...resto, value: txt, onChange: (e) => setTxt(e.target.value), onBlur: cerrar,
+    onKeyDown: (e) => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") setTxt(valor || ""); } };
+  return crudo ? <input {...props} /> : <LpInput sm {...props} />;
+}
+
 function OrganizacionEditor({ modelo, aplicar }) {
   const [open, setOpen] = useState(false);
   const [nuevaArea, setNuevaArea] = useState("");
@@ -11639,7 +11905,7 @@ function OrganizacionEditor({ modelo, aplicar }) {
               <div key={a.id} style={{ border: "0.5px solid var(--border)", borderRadius: 8, padding: 12 }}>
                 <div className="flex items-center gap-2 flex-wrap" style={{ marginBottom: 8 }}>
                   <span style={{ width: 12, height: 12, borderRadius: 999, background: areaBg(a.colorToken), border: "0.5px solid " + areaFg(a.colorToken), flexShrink: 0 }} />
-                  <LpInput sm value={a.nombre} onChange={(e) => setArea(a.id, "nombre", e.target.value)} placeholder="Nombre del área" style={{ width: 176, fontWeight: 500 }} />
+                  <LpNombre valor={a.nombre} otros={areas.map((x) => x.nombre)} onGuardar={(n) => setArea(a.id, "nombre", n)} placeholder="Nombre del área" style={{ width: 176, fontWeight: 500 }} />
                   <div className="flex flex-wrap gap-1">
                     {LP_TOKENS.map((tok) => (
                       <button key={tok} type="button" title={tok} onClick={() => setArea(a.id, "colorToken", tok)}
@@ -11672,7 +11938,7 @@ function OrganizacionEditor({ modelo, aplicar }) {
                     return (
                       <div key={s.id} className="space-y-1">
                         <div className="flex flex-wrap gap-1.5 items-center">
-                          <LpInput sm value={s.nombre} onChange={(e) => setSec(s.id, "nombre", e.target.value)} placeholder="Sección" style={{ width: 160 }} />
+                          <LpNombre valor={s.nombre} otros={secs.map((x) => x.nombre)} onGuardar={(n) => setSec(s.id, "nombre", n)} placeholder="Sección" style={{ width: 160 }} />
                           <LpInput sm value={s.descripcion || ""} onChange={(e) => setSec(s.id, "descripcion", e.target.value)} placeholder="Descripción de la sección" style={{ flex: 1, minWidth: 160 }} />
                           <LpBotonTexto titulo="Mover a otra área" onClick={() => { cerrar(); setMoviendo({ tipo: "seccion", id: s.id }); }}>Mover a…</LpBotonTexto>
                           <LpIconBtn peligro titulo="Eliminar sección" onClick={() => { cerrar(); setBorrando({ tipo: "seccion", id: s.id }); }}><X size={13} /></LpIconBtn>
@@ -11697,7 +11963,7 @@ function OrganizacionEditor({ modelo, aplicar }) {
                             const borrandoSub = borrando && borrando.tipo === "subseccion" && borrando.id === ss.id;
                             return (
                               <span key={ss.id} className="inline-flex items-center gap-1" style={{ border: "0.5px solid var(--border)", borderRadius: 6, paddingLeft: 6 }}>
-                                <input value={ss.nombre} onChange={(e) => setSub(ss.id, e.target.value)} placeholder="Subsección"
+                                <LpNombre crudo valor={ss.nombre} otros={subs.map((x) => x.nombre)} onGuardar={(n) => setSub(ss.id, n)} placeholder="Subsección"
                                   style={{ width: 112, background: "transparent", border: "none", outline: "none", fontSize: 12, color: "var(--text-primary)", padding: "3px 0" }} />
                                 <LpIconBtn titulo="Mover a otra sección" onClick={() => { cerrar(); setMoviendo({ tipo: "subseccion", id: ss.id }); }}><ArrowDownToLine size={11} /></LpIconBtn>
                                 <LpIconBtn peligro titulo="Eliminar subsección" onClick={() => { cerrar(); setBorrando({ tipo: "subseccion", id: ss.id }); }}><X size={11} /></LpIconBtn>
@@ -16200,7 +16466,16 @@ function TourGuiado({ paso, setPaso, onCerrar }) {
 }
 
 function App() {
-  const [tab, setTab] = useState("dia");
+  // Si la recarga la pidió la sincronización, se vuelve a donde se estaba.
+  const [tab, setTab] = useState(() => {
+    try {
+      const v = JSON.parse(sessionStorage.getItem("jarvis:volver") || "null");
+      sessionStorage.removeItem("jarvis:volver");
+      if (v && v.tab) { if (v.y) setTimeout(() => window.scrollTo(0, v.y), 400); return v.tab; }
+    } catch (_) {}
+    return "dia";
+  });
+  useEffect(() => { window.__jarvisTab = tab; }, [tab]);
 
   // Recorrido de bienvenida: aparece solo la primera vez que se abre la app.
   // Después se relanza a mano desde el "?" de cualquier pestaña.
@@ -16311,6 +16586,20 @@ function App() {
         if (hay) { ovr[id] = parche; cambioOvr = true; }
       });
 
+      // Día y hora de los que vienen del Sheets: van al cajón de asignaciones
+      // (editarlos desde el formulario se perdía al recargar).
+      const mov = next.filter((o) => {
+        const a = antes.get(String(o.id));
+        return a && !esObjPropio(o) && (a.dia !== o.dia || a.hora !== o.hora || a.duracion !== o.duracion);
+      });
+      if (mov.length) {
+        setAsignaciones((as) => {
+          const n = { ...as };
+          mov.forEach((o) => { n[o.id] = o.dia ? { dia: o.dia, hora: o.hora || null, duracion: o.duracion || null } : { dia: null, hora: null, quitado: true }; });
+          return n;
+        });
+      }
+
       if (cambioOvr) { objOverridesRef.current = ovr; saveState("martin:objetivos_overrides", ovr); }
       if (cambioOcl) { objOcultosRef.current = ocl; saveState("martin:objetivos_ocultos", ocl); }
       return next;
@@ -16318,9 +16607,14 @@ function App() {
   }, []);
 
   // Aplica asignaciones manuales a un array de objetivos.
-  // Solo sobreescribe dia/hora si el objetivo no tiene ya un dia/hora en la fuente.
   function aplicarAsignaciones(objs, asig) {
     return objs.map(o => {
+      // Los objetivos propios guardan su día y su hora en ellos mismos
+      // (martin:objetivos_manuales). El cajón de asignaciones era una SEGUNDA
+      // copia que a veces ganaba: un objetivo desagendado por el corte del
+      // domingo y vuelto a agendar desde el formulario desaparecía de la
+      // Semana al recargar. Acá sólo vale para los que vienen del Sheets.
+      if (esObjPropio(o)) return o;
       const a = asig[o.id];
       if (!a) return o;
       // "Reiniciar semana" lo sacó de la grilla: gana sobre el día/hora que
@@ -16328,9 +16622,10 @@ function App() {
       if (a.quitado) return { ...o, dia: null, hora: null };
       return {
         ...o,
-        dia:  o.dia  || a.dia  || null,
-        hora: o.hora || a.hora || null,
-        duracion: o.duracion || a.duracion || null,
+        // Lo que se movió a mano en Jarvis gana sobre la fuente.
+        dia:  a.dia || o.dia || null,
+        hora: a.dia ? (a.hora || null) : (o.hora || null),
+        duracion: a.duracion || o.duracion || null,
       };
     });
   }
@@ -16459,7 +16754,16 @@ function App() {
       setRutinaGeneral(RUTINA_GENERAL);
       setRecurrentes(RECURRENTES);
       setEventos(EVENTOS);
-      setBloquesHechos(await loadState("martin:bloques_hechos", {}));
+      {
+        // Los tildes de bloques son por semana: se guardan las últimas 12.
+        const bh = await loadState("martin:bloques_hechos", {});
+        const vale = new Set();
+        for (let i = -1; i < 12; i++) { const d = new Date(); d.setDate(d.getDate() - i * 7); vale.add(weekKeyOf(d)); }
+        const viv = {};
+        Object.keys(bh || {}).forEach((k) => { if (vale.has(k.split("::")[0])) viv[k] = bh[k]; });
+        if (Object.keys(viv).length !== Object.keys(bh || {}).length) saveState("martin:bloques_hechos", viv);
+        setBloquesHechos(viv);
+      }
       setAvisosDescartados(await loadState("martin:avisos_descartados", {}));
       let   c           = await loadState("martin:checklists", {});
       const f           = await loadState("martin:feedback", {});
@@ -16531,7 +16835,8 @@ function App() {
   useEffect(() => {
     if (!loaded) return;
     const merged = { ...completadosRef.current };
-    objetivos.forEach(o => { merged[completadoKey(o)] = !!o.completado; });
+    // Sólo se anota lo cumplido: los "false" engordaban el documento sin decir nada.
+    objetivos.forEach(o => { const k = completadoKey(o); if (o.completado) merged[k] = true; else delete merged[k]; });
     completadosRef.current = merged;
     saveState("martin:completados", merged);
   }, [objetivos, loaded]);
@@ -16546,16 +16851,20 @@ function App() {
   function asignarObjetivo(id, dia, hora, duracion) {
     if (dia === null) {
       // Quitar asignación: también limpiar dia/hora del objetivo si vienen de asignacion manual
-      const nuevasAsig = { ...asignaciones };
-      delete nuevasAsig[id];
-      setAsignaciones(nuevasAsig);
+      setAsignaciones((prev) => {
+        const n = { ...prev };
+        // Propio: alcanza con su propio día. Del Sheets: se anota "quitado", si
+        // no la fuente lo volvía a agendar al recargar.
+        if (esObjPropio({ id, manual: ((objetivos || []).find((o) => o.id === id) || {}).manual })) delete n[id];
+        else n[id] = { dia: null, hora: null, quitado: true };
+        return n;
+      });
       setObjetivosState(prev => prev.map(o => o.id === id ? { ...o, dia: null, hora: null } : o));
     } else {
       // Con hora, el objetivo ocupa franja propia en Semana: si no vino una
       // duración explícita se respeta la que ya tenga, y si no, una hora.
       const dur = hora ? (Number(duracion) || null) : null;
-      const nuevasAsig = { ...asignaciones, [id]: { dia, hora: hora || null, duracion: dur } };
-      setAsignaciones(nuevasAsig);
+      setAsignaciones((prev) => ({ ...prev, [id]: { dia, hora: hora || null, duracion: dur } }));
       setObjetivosState(prev => prev.map(o => o.id === id
         ? { ...o, dia, hora: hora || null, duracion: hora ? (dur || o.duracion || 60) : o.duracion }
         : o));
@@ -16601,7 +16910,11 @@ function App() {
     // guardarlo dentro del override.
     if (cambios && cambios._aviso) {
       const { _aviso, ...resto } = cambios;
-      aplicarAviso(`${dayKey}::${blockId}`, { titulo: resto.titulo, hora: resto.hora, dia: dayKey, area: resto.area, duracion: resto.duracion }, _aviso);
+      const bid = String(blockId);
+      const evA = bid.indexOf("evt-") === 0 ? (EVENTOS || []).find((e) => String(e.id) === bid) : null;
+      // Con la MISMA clave que usa la campanita de cada cosa.
+      aplicarAviso(evA ? `evt::${bid}` : bid.indexOf("obj-") === 0 ? `obj::${bid.slice(4)}` : `${dayKey}::${blockId}`,
+        { titulo: resto.titulo, hora: resto.hora, dia: dayKey, fecha: evA ? evA.fecha : null, area: resto.area, duracion: resto.duracion }, _aviso);
       cambios = resto;
     }
     // REGLA: desde Semana / Mi día lo único que se edita "en firme" es lo que
@@ -16611,6 +16924,35 @@ function App() {
     // BLOQUES_CUSTOM, y por ahí se filtraba la especificación a Rutina.
     if (bloqueEsDeSemana(dayKey, blockId)) { editarBloque(dayKey, blockId, cambios); return; }
     const key = semanaKeyDe(new Date()) + "::" + dayKey + "::" + blockId;
+    // Un evento o un objetivo no son rutina: se edita el original. Guardarlo
+    // como "edición de la semana" dejaba dos versiones (una hora en Semana y
+    // otra en Organizar, en Obj. semanales y en el aviso).
+    const sid = String(blockId), propios = ["hora", "duracion", "titulo", "area", "subtareas"];
+    const ev = sid.indexOf("evt-") === 0 ? (EVENTOS || []).find((e) => String(e.id) === sid) : null;
+    const ob = sid.indexOf("obj-") === 0 ? (objetivos || []).find((o) => "obj-" + o.id === sid) : null;
+    if ((ev || ob) && !cambios.oculto && Object.keys(cambios).every((c) => propios.indexOf(c) !== -1)) {
+      if (SEMANA_OVERRIDES[key]) { delete SEMANA_OVERRIDES[key]; saveState("martin:semana_overrides", SEMANA_OVERRIDES); }
+      const c = {};
+      if (cambios.hora) c.hora = cambios.hora;
+      if (cambios.duracion) c.duracion = Number(cambios.duracion);
+      const dueno = ev || ob;
+      if (cambios.area && cambios.area !== dueno.categoria) { c.categoria = cambios.area; c.seccion = ""; c.subseccion = ""; }
+      if (cambios.subtareas) {
+        const previas = {};
+        (dueno.subtareas || []).forEach((x) => { if (x && x.titulo) previas[x.titulo] = x; });
+        c.subtareas = cambios.subtareas.map((x, i) => previas[x.titulo] || { ...x, id: "st-" + Date.now().toString(36) + "-" + i, hecha: false });
+      }
+      if (cambios.titulo && cambios.titulo !== itemTitulo(dueno)) { c.tarea = cambios.titulo; if (ev) c.titulo = cambios.titulo; }
+      const clave = ev ? `evt::${ev.id}` : `obj::${ob.id}`;
+      const conAviso = window.JarvisNotif && window.JarvisNotif.esta(clave) ? { avisar: true, ant: avisoDe(clave).ant } : null;
+      if (ev) editarEvento(ev.id, { ...c, ...(conAviso ? { _aviso: conAviso } : {}) });
+      else {
+        setObjetivosPersist((prev) => prev.map((o) => (o.id === ob.id ? { ...o, ...c } : o)));
+        if (conAviso) aplicarAvisoObjetivo({ ...ob, ...c }, conAviso);
+      }
+      setRutinaTick((t) => t + 1);
+      return;
+    }
     SEMANA_OVERRIDES[key] = { ...(SEMANA_OVERRIDES[key] || {}), ...cambios };
     saveState("martin:semana_overrides", SEMANA_OVERRIDES);
     setRutinaTick((t) => t + 1);
@@ -16931,10 +17273,37 @@ function App() {
   function bloqueHechoKey(dayKey, id) {
     return weekKeyOf(now) + "::" + dayKey + "::" + id;
   }
+  // Cada cosa se tacha en UN solo lugar: un evento en el evento y un objetivo en
+  // el objetivo, igual que hacen Obj. semanales y el conector de Claude. Antes
+  // Mi día los anotaba aparte y quedaban hechos acá y pendientes allá.
   function esBloqueHecho(dayKey, id) {
+    const s = String(id);
+    if (s.indexOf("evt-") === 0) {
+      const e = (EVENTOS || []).find((x) => String(x.id) === s);
+      if (e && e.hecho) return true;
+    }
+    if (s.indexOf("obj-") === 0) {
+      const o = (objetivosVista || []).find((x) => "obj-" + x.id === s);
+      return !!(o && o.completado);
+    }
     return !!bloquesHechos[bloqueHechoKey(dayKey, id)];
   }
   function toggleBloqueHecho(dayKey, id) {
+    const s = String(id);
+    if (s.indexOf("obj-") === 0) {
+      const o = (objetivosVista || []).find((x) => "obj-" + x.id === s);
+      if (!o) return;
+      if (o.esRecurrente) { toggleRecurrenteObjetivo(o.id); return; }
+      setObjetivosPersist((prev) => prev.map((x) => (x.id === o.id
+        ? { ...x, completado: !x.completado, fecha_completado: !x.completado ? hoyISO() : null } : x)));
+      return;
+    }
+    if (s.indexOf("evt-") === 0 && (EVENTOS || []).some((x) => String(x.id) === s)) {
+      const estaba = esBloqueHecho(dayKey, id);
+      persistEventos((EVENTOS || []).map((e) => (String(e.id) === s ? { ...e, hecho: !estaba } : e)));
+      if (!bloquesHechos[bloqueHechoKey(dayKey, id)]) return;   // tilde viejo en el otro cajón: se saca abajo
+      if (!estaba) return;
+    }
     const k = bloqueHechoKey(dayKey, id);
     setBloquesHechos(prev => {
       const next = { ...prev };
@@ -16978,7 +17347,7 @@ function App() {
   }
   function agregarRutinaGeneral(item) {
     const { _aviso, ...limpio } = item || {};
-    const nuevo = { ...limpio, id: "gen-" + Date.now() };
+    const nuevo = { ...limpio, id: "gen-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6) };
     persistRutinaGeneral([...rutinaGeneral, nuevo]);
     if (_aviso) avisoRutinaGeneral(nuevo, _aviso);
   }
@@ -17066,7 +17435,7 @@ function App() {
   }
   function agregarEvento(ev) {
     const { _aviso, ...limpio } = ev || {};
-    const nuevo = { ...limpio, id: "evt-" + Date.now(), hecho: false };
+    const nuevo = { ...limpio, id: "evt-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6), hecho: false };
     persistEventos([...(EVENTOS || []), nuevo]);
     aplicarAviso(`evt::${nuevo.id}`, {
       titulo: nuevo.titulo, hora: nuevo.hora, fecha: nuevo.fecha,
@@ -17100,7 +17469,7 @@ function App() {
     persistRecurrentes(recurrentes.map(r => {
       if (r.id !== realId) return r;
       // La mensual se tacha por mes; la semanal, por semana.
-      const per = r.frecuencia === "semanal" ? weekKeyOf(now) : monthKeyOf(now);
+      const per = periodoRec(r, now);
       const comp = { ...(r.completadas || {}) };
       if (comp[per]) delete comp[per]; else comp[per] = hoyISO();
       return { ...r, completadas: comp };
@@ -17114,7 +17483,7 @@ function App() {
     const realId = String(recId).replace(/^rec-/, "");
     persistRecurrentes(recurrentes.map((r) => {
       if (r.id !== realId) return r;
-      const per = r.frecuencia === "semanal" ? weekKeyOf(now) : monthKeyOf(now);
+      const per = periodoRec(r, now);
       const todo = { ...(r.subs_hechas || {}) };
       const mapa = { ...(todo[per] || {}) };
       if (mapa[subId]) delete mapa[subId]; else mapa[subId] = true;
@@ -17223,6 +17592,120 @@ function App() {
 
   const recurrentesSemana = useMemo(() => recurrentesComoObjetivos(recurrentes, now), [recurrentes, now]);
   const objetivosVista = useMemo(() => [...objetivos, ...recurrentesSemana], [objetivos, recurrentesSemana]);
+
+  // ── COHERENCIA ENTRE PESTAÑAS (2026-12-21) ───────────────────────────────
+  // a) Un objetivo semanal bajado de un hito de "I have a dream" y ese hito son
+  //    la misma cosa: tildar uno tilda el otro, se haga desde donde se haga.
+  //    Antes sólo pasaba desde Obj. semanales; desde Mi día o Semana, no.
+  const vinculoRef = useRef(null);
+  useEffect(() => {
+    if (!loaded || !lpListo) return;
+    const sem = new Map(), hit = new Map();
+    (objetivos || []).forEach((o) => { if (o.lp_id && o.lp_hito_id) sem.set(String(o.id), { o, ok: !!o.completado }); });
+    (lpModel.objetivos || []).forEach((l) => (l.hitos || []).forEach((h) => hit.set(l.id + "/" + h.id, hitoCompleto(h))));
+    const antes = vinculoRef.current;
+    vinculoRef.current = { sem, hit };
+    if (!antes) return;
+    sem.forEach(({ o, ok }, id) => {
+      const a = antes.sem.get(id), kh = o.lp_id + "/" + o.lp_hito_id;
+      if (a && a.ok !== ok && hit.has(kh) && hit.get(kh) !== ok) marcarHitoLP(o.lp_id, o.lp_hito_id, ok);
+    });
+    const cambiar = {};
+    hit.forEach((ok, kh) => {
+      if (!antes.hit.has(kh) || antes.hit.get(kh) === ok) return;
+      const suyos = [...sem.values()].filter(({ o }) => o.lp_id + "/" + o.lp_hito_id === kh && !estaArchivado(o));
+      // Si ya hay uno en ese estado, el cambio nació en la semana: no arrastra a los otros.
+      if (suyos.some((x) => x.ok === ok)) return;
+      suyos.forEach(({ o }) => { cambiar[o.id] = ok; });
+    });
+    if (Object.keys(cambiar).length) {
+      setObjetivosPersist((prev) => prev.map((o) => (o.id in cambiar
+        ? { ...o, completado: cambiar[o.id], fecha_completado: cambiar[o.id] ? hoyISO() : null } : o)));
+    }
+  }, [objetivos, lpModel, loaded, lpListo]);
+
+  // b) Las demás pestañas guardan el área y la sección POR NOMBRE. Renombrar o
+  //    mover una en "I have a dream" dejaba huérfano (= invisible) todo lo que
+  //    la usaba: objetivos, rutina, eventos y recurrentes. Ahora el cambio viaja.
+  const lpPrevRef = useRef(null);
+  useEffect(() => {
+    if (!loaded || !lpListo) return;
+    const antes = lpPrevRef.current;
+    lpPrevRef.current = lpModel;
+    if (!antes || antes === lpModel) return;
+    const idx = (m) => ({
+      a: new Map((m.areas || []).map((x) => [x.id, x])), s: new Map((m.secciones || []).map((x) => [x.id, x])), ss: new Map((m.subsecciones || []).map((x) => [x.id, x])),
+    });
+    const A = idx(antes), B = idx(lpModel);
+    const cambio = [...A.a].some(([id, x]) => B.a.has(id) && B.a.get(id).nombre !== x.nombre)
+      || [...A.s].some(([id, x]) => B.s.has(id) && (B.s.get(id).nombre !== x.nombre || B.s.get(id).areaId !== x.areaId))
+      || [...A.ss].some(([id, x]) => B.ss.has(id) && (B.ss.get(id).nombre !== x.nombre || B.ss.get(id).seccionId !== x.seccionId));
+    if (!cambio) return;
+    // Traduce { categoria, seccion, subseccion } viejos a los nombres de hoy.
+    const traducir = (x) => {
+      if (!x || !(x.categoria || x.area)) return x;
+      const cat = x.categoria || x.area;
+      const a = [...A.a.values()].find((y) => y.nombre === cat);
+      if (!a) return x;
+      let area = B.a.get(a.id), sec = x.seccion, sub = x.subseccion;
+      const s = sec ? [...A.s.values()].find((y) => y.areaId === a.id && y.nombre === sec) : null;
+      if (s && B.s.has(s.id)) {
+        let ns = B.s.get(s.id);
+        const t = sub ? [...A.ss.values()].find((y) => y.seccionId === s.id && y.nombre === sub) : null;
+        if (t && B.ss.has(t.id)) { const nt = B.ss.get(t.id); sub = nt.nombre; ns = B.s.get(nt.seccionId) || ns; }
+        sec = ns.nombre; area = B.a.get(ns.areaId) || area;
+      }
+      if (!area || (area.nombre === cat && sec === x.seccion && sub === x.subseccion)) return x;
+      const n = { ...x };
+      if (x.categoria !== undefined) n.categoria = area.nombre;
+      if (x.area !== undefined) n.area = area.nombre;
+      if (x.seccion !== undefined) n.seccion = sec;
+      if (x.subseccion !== undefined) n.subseccion = sub;
+      return n;
+    };
+    const lista = (l) => { let n = 0; const o = (l || []).map((x) => { const y = traducir(x); if (y !== x) n++; return y; }); return n ? o : null; };
+    if (lista(objetivos)) setObjetivosPersist((prev) => prev.map(traducir));
+    const rg = lista(RUTINA_GENERAL); if (rg) persistRutinaGeneral(rg);
+    const ev = lista(EVENTOS); if (ev) persistEventos(ev);
+    const rc = lista(recurrentes); if (rc) persistRecurrentes(rc);
+    let nb = 0;
+    Object.keys(BLOQUES_CUSTOM || {}).forEach((d) => { const l = lista(BLOQUES_CUSTOM[d]); if (l) { BLOQUES_CUSTOM[d] = l; nb++; } });
+    if (nb) saveState("martin:bloques_custom", BLOQUES_CUSTOM);
+    [["martin:rutina_overrides", RUTINA_OVERRIDES], ["martin:semana_overrides", SEMANA_OVERRIDES]].forEach(([clave, mapa]) => {
+      let n = 0;
+      Object.keys(mapa || {}).forEach((k) => { const y = traducir(mapa[k]); if (y !== mapa[k]) { mapa[k] = y; n++; } });
+      if (n) saveState(clave, mapa);
+    });
+    setRutinaTick((t) => t + 1);
+  }, [lpModel, loaded, lpListo]);
+
+  // c) Cumplido sin fecha (lo tachó Claude, o es de antes de que se anotara):
+  //    sin fecha no se archivaba nunca. Se le pone la de hoy, una sola vez.
+  useEffect(() => {
+    if (!loaded || !(objetivos || []).some((o) => o.completado && !o.fecha_completado && !o.esRecurrente)) return;
+    setObjetivosPersist((prev) => prev.map((o) => (o.completado && !o.fecha_completado ? { ...o, fecha_completado: hoyISO() } : o)));
+  }, [objetivos, loaded]);
+
+  // d) Cambió el día con la app abierta: "Mi día" sigue a hoy (si estaba en el
+  //    hoy anterior), y al empezar otra semana se vuelve a leer todo.
+  const diaRef = useRef({ dia: currentDayKey(now), sem: semanaKeyDe(now) });
+  useEffect(() => {
+    const dia = currentDayKey(now), sem = semanaKeyDe(now), a = diaRef.current;
+    if (a.dia === dia && a.sem === sem) return;
+    diaRef.current = { dia, sem };
+    setSelectedDay((s) => (s === a.dia ? dia : s));
+    if (a.sem !== sem) {
+      const el = document.activeElement;
+      if (!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) setTimeout(() => location.reload(), 3000);
+    }
+  }, [now]);
+  // Volver a la app después de un rato no espera al próximo minuto.
+  useEffect(() => {
+    const f = () => { if (!document.hidden) setNow(new Date()); };
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+
   // Para la nota "Mi día": la agenda de cualquier día de esta semana, armada
   // igual que en la pestaña Mi día, y el tilde de cada subtarea con la misma
   // regla (to-do del día / subtarea de objetivo / checklist de la rutina).
@@ -17285,15 +17768,18 @@ function App() {
   // o sin día (lo desagendó el reinicio de la semana). No se desmarcan: si se
   // reabre o se vuelve a agendar, el aviso vuelve solo.
   const objetivosAvisoRef = useRef({ loaded: false, lista: [] });
-  useEffect(() => { objetivosAvisoRef.current = { loaded, lista: objetivos || [] }; }, [objetivos, loaded]);
+  useEffect(() => { objetivosAvisoRef.current = { loaded, lista: objetivos || [], recs: recurrentesSemana }; }, [objetivos, loaded, recurrentesSemana]);
   useEffect(() => {
     window.JarvisNotifSaltear = (clave) => {
+      if (String(clave).indexOf("evt::") === 0) return (EVENTOS || []).some((e) => "evt::" + e.id === clave && e.hecho);
       if (String(clave).indexOf("obj::") !== 0) return false;
       const st = objetivosAvisoRef.current;
       if (!st.loaded) return false;
       const id = String(clave).slice(5).split("@")[0];
       const o = st.lista.find((x) => String(x.id) === id);
-      if (!o) return String(id).indexOf("rec-") !== 0;
+      // Una recurrente ya tachada en este período no avisa hasta el próximo.
+      if (id.indexOf("rec-") === 0) return (st.recs || []).some((x) => String(x.id) === id && x.completado);
+      if (!o) return true;
       return !!(o.completado || o.archivado || !o.dia);
     };
     return () => { delete window.JarvisNotifSaltear; };
@@ -17309,40 +17795,21 @@ function App() {
   // Sólo se tocan las claves que se pueden verificar; el resto se deja.
   useEffect(() => {
     if (!loaded || !window.JarvisNotif) return;
+    // Si llegaron datos de otro aparato y falta recargar, esta pantalla todavía
+    // no conoce lo nuevo: borraría avisos de cosas recién creadas allá.
+    if (window.JarvisSync && window.JarvisSync.recargaPendiente && window.JarvisSync.recargaPendiente()) return;
     const N = window.JarvisNotif;
     const marcas = N.lista() || {};
-    const hoy = fechaISOde(new Date());
-    const objVivo = (o) => o && !o.completado && !o.archivado && (o.dia || acoplesDe(o).length > 0);
-    const porId = new Map((objetivos || []).map((o) => [String(o.id), o]));
+    const ctx = { objetivos, recurrentes, hoy: hoyISO() };
     Object.keys(marcas).forEach((k) => {
-      const m = marcas[k] || {};
-      let muerta = false;
-      if (k.indexOf("obj::") === 0) {
-        const id = k.slice(5).split("@")[0];
-        if (id.indexOf("rec-") !== 0) muerta = !objVivo(porId.get(id));
-      } else if (k.indexOf("evt::") === 0) {
-        const e = (EVENTOS || []).find((x) => String(x.id) === k.slice(5));
-        muerta = !e || (e.fecha && e.fecha < hoy) || (m.fecha && m.fecha < hoy);
-      } else if (k.indexOf("::") > 0) {
-        const dia = k.slice(0, k.indexOf("::"));
-        const bid = k.slice(k.indexOf("::") + 2);
-        if (bid.indexOf("obj-") === 0) {
-          // Clave vieja de la campanita de Mi día ("Monday::obj-<id>"): ahora
-          // usa obj::<id>, la misma que Obj. semanales. Si el objetivo sigue
-          // vivo, el aviso se muda a la clave nueva; si no, se borra.
-          const o = porId.get(bid.slice(4));
-          muerta = true;
-          if (objVivo(o) && !marcas[`obj::${o.id}`]) N.marcar(`obj::${o.id}`, m);
-        } else if (bid.indexOf("custom-") === 0) {
-          muerta = !(BLOQUES_CUSTOM[dia] || []).some((b) => b.id === bid);
-        } else if (bid.indexOf("gen-") === 0) {
-          const g = (RUTINA_GENERAL || []).find((x) => x.id === bid.slice(4));
-          muerta = !g || !(g.dias || []).includes(dia);
-        }
-      }
-      if (muerta) N.desmarcar(k);
+      const viva = marcaViva(k, marcas[k], ctx);
+      const vieja = /^[A-Za-z]+::obj-/.test(k) && k.indexOf("obj::") !== 0;
+      // Clave vieja con el objetivo vivo → se muda a obj::<id>, la misma que
+      // usa Obj. semanales.
+      if (viva && vieja) { const nk = "obj::" + k.slice(k.indexOf("::") + 6); if (!marcas[nk]) N.marcar(nk, marcas[k]); }
+      if (!viva || vieja) N.desmarcar(k);
     });
-  }, [loaded, objetivos, eventos, rutinaGeneral, rutinaTick]);
+  }, [loaded, objetivos, eventos, recurrentes, rutinaGeneral, rutinaTick]);
 
   // El corte de los domingos 10:00 también tiene que ocurrir con la app
   // abierta: `now` avanza cada minuto y acá se revisa si ya venció algo. Sin
@@ -17374,9 +17841,11 @@ function App() {
 
   const weekDates = getWeekDates(now);
 
-  const urgentesCount = objetivos.filter((o) => o.prioridad === "urgente" && !o.completado).length;
-  const semanalCount = objetivos.filter((o) => o.prioridad === "semanal" && !o.completado).length;
-  const completados = objetivos.filter((o) => o.completado).length;
+  // Sobre lo vigente: antes sumaban archivados y objetivos de áreas borradas.
+  const vigentesHoy = objetivosVigentes(objetivos, taxonomia);
+  const urgentesCount = vigentesHoy.filter((o) => o.prioridad === "urgente" && !o.completado).length;
+  const semanalCount = vigentesHoy.filter((o) => o.prioridad === "semanal" && !o.completado).length;
+  const completados = vigentesHoy.filter((o) => o.completado).length;
 
   // Preferencias de layout: barra lateral desplegada / plegada y barra superior
   // visible u oculta. Son preferencia de lectura, así que se recuerdan en el
@@ -17627,7 +18096,7 @@ function App() {
         )}
         {tab === "organizar" && (
           <OrganizarSemana
-            objetivos={objetivos}
+            objetivos={vigentesHoy}
             objetivosVista={objetivosVista}
             asignarObjetivo={asignarObjetivo}
             now={now}
@@ -17709,7 +18178,7 @@ function App() {
         {tab === "notas" && <Notas taxonomia={taxonomia} objetivos={objetivos} notaDia={notaDiaApi} agregarObjetivoSemanal={agregarObjetivoSemanal} irAObjetivos={() => setTab("objetivos")} />}
         {tab === "whatsapp" && <TareasWhatsApp />}
         {tab === "recordatorios" && (
-          <Recordatorios objetivos={objetivos} feedback={feedback} setFeedback={setFeedbackState} />
+          <Recordatorios objetivos={vigentesHoy} feedback={feedback} setFeedback={setFeedbackState} />
         )}
         {tab === "datos" && (
           <div className="space-y-5" style={{ maxWidth: 680 }}>

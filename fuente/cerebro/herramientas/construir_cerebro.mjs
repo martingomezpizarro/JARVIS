@@ -9,7 +9,7 @@ const [,, html, dir] = process.argv;
 const RAICES = ["buildDayAgenda","objetivosVigentes","choquesDeAgenda","semanaKeyDe","fechaISOde","fechaDeISO","getWeekDates",
   "completadoKey","materializarRecurrencia","recurrentesComoObjetivos","pendientesDelDia","podarSemanaVencida","franjasParaObjetivo",
   "acoplesDe","idBase","fechaUltimoHitoLP","normalizarFechasLP","modeloATaxonomia","itemTitulo","itemArea","itemSubarea",
-  "RUTINA_LABORAL_DEFAULT","RUTINA_EXTRAS_DEFAULT","OBJETIVOS_DEFAULT","RECURRENTES_DEFAULT","TAXONOMIA_DEFAULT","DIAS","weekKeyOf","timeToMinutes","minutesToTime","ultimoCorteSemanal","acopleVigente"];
+  "RUTINA_LABORAL_DEFAULT","RUTINA_EXTRAS_DEFAULT","OBJETIVOS_DEFAULT","RECURRENTES_DEFAULT","TAXONOMIA_DEFAULT","DIAS","weekKeyOf","timeToMinutes","minutesToTime","ultimoCorteSemanal","acopleVigente","marcaViva","estaArchivado","periodoRec","hitoCompleto"];
 // Lo que el núcleo reemplaza por su cuenta (ver plantilla-nucleo.js): íconos de pantalla y el guardado.
 const SALTEAR = ["saveState","Heart","Sparkles","Users","Briefcase","Brain","Dumbbell","Coffee","Rocket","Target","TrendingUp"];
 const tmp = path.join(aca, ".nucleo-crudo.js");

@@ -97,7 +97,14 @@ async function revisar(env, opciones) {
     const datos = await leerDatos(uid, tk, ["martin:notif", "martin:eventos", "martin:jarvis_resumen"]);
     const cfg = datos["martin:notif"] || {};
     const t = ahoraEn(zona, ahoraMs);
-    const pend = avisosQueTocan(cfg, t).concat(resumenesQueTocan(datos, t));
+    let tocan = avisosQueTocan(cfg, t);
+    // Sólo si hay algo por mandar se leen los objetivos, para no avisar de lo
+    // archivado, cumplido o borrado (la marca es una foto y no se entera).
+    if (tocan.length) {
+      try { tocan = await soloVivos(uid, tk, cfg, tocan, ahoraMs); }
+      catch (e) { console.log("[cerebro] no pude verificar los avisos, van todos:", e && e.message); }
+    }
+    const pend = tocan.concat(resumenesQueTocan(datos, t));
     if (!pend.length) continue;
 
     const estado = await leerEstado(uid, tk);
@@ -130,6 +137,22 @@ async function revisar(env, opciones) {
   return resumen;
 }
 
+// Deja sólo los avisos que todavía tienen algo vivo detrás. La regla es
+// marcaViva(), la MISMA función del dashboard (viene en el núcleo generado).
+async function soloVivos(uid, tk, cfg, tocan, ahoraMs) {
+  let datos = await leerDatos(uid, tk, CLAVES_CUENTA.concat(["martin:corte_objetivos"]));
+  // esDueno: true sólo agrega los objetivos de plantilla a la lista donde buscar.
+  const corte = corteSemanalPendiente(datos, true);
+  if (corte) datos = corte.datos;
+  const E = armarEstado(datos, { esDueno: true, ahora: ahoraArgentina(ahoraMs) });
+  const ctx = { objetivos: E.objetivos, recurrentes: E.recurrentes, hoy: E.N.fechaISOde(E.ahora) };
+  const recsHechas = new Set(E.objetivosVista.filter((o) => o.esRecurrente && o.completado).map((o) => "obj::" + o.id));
+  return tocan.filter((p) => {
+    const clave = p.id.slice(0, p.id.lastIndexOf("|"));
+    return !recsHechas.has(clave) && E.N.marcaViva(clave, (cfg.marcas || {})[clave] || {}, ctx);
+  });
+}
+
 // ─── La regla de los avisos: copia fiel de momentoDe()/tick() de la app ────
 function aMin(h) { const p = String(h || "").split(":"); return (+p[0] || 0) * 60 + (+p[1] || 0); }
 
@@ -150,7 +173,10 @@ function ahoraEn(zona, ms) {
 
 function momentoDe(m, t, antGral) {
   if (!m || !m.hora) return null;
-  if (m.diaMes) { if (t.diaMes !== +m.diaMes) return null; }
+  if (m.diaMes) {
+    const [y, mm] = t.fecha.split("-").map(Number);
+    if (t.diaMes !== Math.min(+m.diaMes, new Date(Date.UTC(y, mm, 0)).getUTCDate())) return null;   // el 31 en un mes de 30 es el último día
+  }
   else if (m.fecha) { if (m.fecha !== t.fecha) return null; }
   else if (m.dia !== t.dia) return null;
   const ant = (m.ant === 0 || m.ant) ? +m.ant : antGral;
@@ -871,13 +897,15 @@ function armarEstado(datos, opciones) {
     .map((o) => (ovr[String(o.id)] ? { ...o, ...ovr[String(o.id)] } : o));
   objetivos = N.materializarRecurrencia(objetivos, ahora);
   objetivos = objetivos.map((o) => {
+    // Los propios guardan su día y hora en ellos mismos (igual que la app).
+    if (o.manual || String(o.id).indexOf("man-") === 0) return o;
     const a = asig[o.id];
     if (!a) return o;
     if (a.quitado) return { ...o, dia: null, hora: null };
-    return { ...o, dia: o.dia || a.dia || null, hora: o.hora || a.hora || null, duracion: o.duracion || a.duracion || null };
+    return { ...o, dia: a.dia || o.dia || null, hora: a.dia ? (a.hora || null) : (o.hora || null), duracion: a.duracion || o.duracion || null };
   });
   const objetivosVista = objetivos.concat(N.recurrentesComoObjetivos(recurrentes, ahora));
-  const vigentes = N.objetivosVigentes(objetivosVista, taxonomia);
+  const vigentes = N.objetivosVigentes(objetivosVista, taxonomia, ahora);
 
   const semKey = N.semanaKeyDe(ahora);
   const fechasSemana = N.getWeekDates(ahora).map((d) => N.fechaISOde(d));
@@ -1161,7 +1189,8 @@ function textoDia(E, iso, hechos) {
     if (b.tipo === "custom" && b.origenSemana) etiquetas[0] = "actividad de esta semana";
     if (b.acopladoDe) etiquetas.push("en la franja de " + b.acopladoDe);
     if (b.corridaPor) etiquetas.push("corrida por " + b.corridaPor.join(", "));
-    if (hechos[semHecho + "::" + D.dia + "::" + b.id]) etiquetas.push("✓ hecho");
+    const evH = b.tipo === "evento" && E.eventos.find((e) => e.id === b.eventoId);
+    if (hechos[semHecho + "::" + D.dia + "::" + b.id] || (evH && evH.hecho)) etiquetas.push("✓ hecho");
     t += " [" + etiquetas.join("; ") + "] ‹" + b.id + "›";
     const subs = (b.subtareas || []).filter((x) => x && x.titulo);
     if (subs.length) t += "\n      " + subs.map((x) => (x.hecha ? "☑ " : "☐ ") + x.titulo).join(" · ");
@@ -1447,7 +1476,7 @@ HERRAMIENTAS.push(
         const recs = copia(datos["martin:recurrentes"] && datos["martin:recurrentes"].length ? datos["martin:recurrentes"] : E.recurrentes);
         const real = String(o.id).replace(/^rec-/, "");
         const r = recs.find((x) => x.id === real); if (!r) throw new Error("No encontré la recurrente");
-        const per = r.frecuencia === "semanal" ? E.N.weekKeyOf(E.ahora) : E.ahora.getFullYear() + "-" + String(E.ahora.getMonth() + 1).padStart(2, "0");
+        const per = E.N.periodoRec(r, E.ahora);
         r.completadas = Object.assign({}, r.completadas || {});
         if (a.cumplido) r.completadas[per] = E.N.fechaISOde(E.ahora); else delete r.completadas[per];
         return { cambios: { "martin:recurrentes": recs }, resumen: "Recurrente " + textoDe(o), texto: "“" + textoDe(o) + "” " + (a.cumplido ? "marcada cumplida" : "vuelve a pendiente") + " para este período." };
@@ -1474,12 +1503,28 @@ HERRAMIENTAS.push(
         if (hora && !dia) throw new Error("Con hora hace falta el día");
         const asg = copia(datos["martin:asignaciones"] || {});
         const dur = hora ? durMin(a.duracion, o.duracion || 60) : null;
-        if (!dia) delete asg[o.id]; else asg[o.id] = { dia, hora, duracion: dur };
+        const propio = o.manual || String(o.id).indexOf("man-") === 0;
+        if (!dia) { if (propio) delete asg[o.id]; else asg[o.id] = { dia: null, hora: null, quitado: true }; } else asg[o.id] = { dia, hora, duracion: dur };
         cambios["martin:asignaciones"] = asg;
         Object.assign(campos, { dia, hora, duracion: hora ? dur : o.duracion || null });
         if (o.acoples || o.acople) Object.assign(campos, { acoples: null, acople: null });
         hechos.push(dia ? DIA_LARGO[dia] + (hora ? " " + hora : " sin hora") : "sin día");
       } else if (a.duracion !== undefined) { campos.duracion = durMin(a.duracion, 60); hechos.push(campos.duracion + " min"); }
+      // Igual que el tilde de la app: con fecha (si no, no se archiva nunca) y
+      // tildando también el hito de "I have a dream" del que salió.
+      if (a.cumplido !== undefined) {
+        campos.fecha_completado = a.cumplido ? E.N.fechaISOde(E.ahora) : null;
+        if (o.lp_id && o.lp_hito_id && datos["martin:lp_model_v3"]) {
+          const m = copia(datos["martin:lp_model_v3"]);
+          const l = (m.objetivos || []).find((x) => x.id === o.lp_id), h = l && (l.hitos || []).find((x) => x.id === o.lp_hito_id);
+          if (h) {
+            h.completado = !!a.cumplido; h.fecha_completado = a.cumplido ? campos.fecha_completado : null;
+            l.completado = l.hitos.every((x) => E.N.hitoCompleto(x));
+            l.fecha_completado = l.completado ? (l.fecha_completado || campos.fecha_completado) : null;
+            cambios["martin:lp_model_v3"] = m;
+          }
+        }
+      }
       if (Object.keys(campos).length) cambiarCamposObjetivo(datos, cambios, o, campos);
       if (a.cumplido !== undefined) {
         const comp = copia(datos["martin:completados"] || {});
