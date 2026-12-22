@@ -473,6 +473,92 @@
     .bq-reng > span { min-width: 0; overflow-wrap: anywhere; }
     .bq-reng small { display: block; font-size: 13px; color: var(--bq-suave); }
 
+    /* ── Bloques: aire y ancho completo (2026-12-22) ──
+       Pedido de Martín: letra más chica, menos amontonado y usar los bordes de la
+       pantalla. En el celular los bloques llegan de borde a borde; en la compu Mi
+       día va en dos columnas y la página ocupa todo el ancho. */
+    .jarvis-ancha { max-width: none !important; }
+    .jv-bq { font-size: 12.5px; }
+    .jv-bq h2 { font-size: 21px; }
+    .jv-bq .bq-titulo h2 { font-size: 21px; }
+    .jv-bq .bq-titulo span, .jv-bq .bq-suave, .jv-bq .bq-noentran { font-size: 12px; }
+    .jv-bq h3.bq-sub { font-size: 13.5px; margin-bottom: 10px; }
+    .bq-pagina { display: grid; gap: 30px; }
+    .bq-pagina > div { min-width: 0; }
+    .bq-costado { display: flex; flex-direction: column; gap: 32px; }
+    .bq-dias { max-width: none; gap: 0; border: 1px solid var(--bq-raya); }
+    .bq-dias button { min-height: 48px; font-size: 11.5px; gap: 1px; background: transparent; border-left: 1px solid var(--bq-raya); }
+    .bq-dias button:first-child { border-left: 0; }
+    .bq-dias button b { font-size: 14.5px; }
+    .bq-fila { grid-template-columns: 46px minmax(0, 1fr); gap: 10px; }
+    .bq-hora { font-size: 11.5px; line-height: 15px; padding-top: 7px; }
+    .bq-cab { padding: 10px 14px; }
+    .bq-nom { font-size: 13px; line-height: 1.4; }
+    .bq-cruce { font-size: 11.5px; }
+    .bq-cuerpo { padding: 4px 16px 10px; }
+    .bq-detalle, .bq-nota { font-size: 12px; }
+    .bq-tarea > button:first-child { font-size: 12.5px; gap: 12px; }
+    .bq-cuerpo > .bq-tarea + .bq-tarea, .bq-cuerpo > .bq-tarea + .bq-campo { border-top: 1px solid var(--bq-linea); }
+    .jv-bq { --bq-linea: rgba(26, 24, 19, .11); }
+    .dark .jv-bq { --bq-linea: rgba(246, 239, 227, .10); }
+    .bq-campo { gap: 12px; }
+    .jv-bq .bq-campo input { font-size: 13px; }
+    /* En el celular el campo mide 16px (si no, el iPhone hace zoom): se achica lo que se lee vacío. */
+    .jv-bq .bq-campo input::placeholder { font-size: 13px; }
+    .bq-acciones { padding: 10px 0 4px; gap: 8px; }
+    .bq-acciones > button, .bq-acciones > a { font-size: 12px; font-weight: 500; }
+    .bq-hueco { font-size: 12px; padding: 0 14px; background: transparent; border: 1px solid var(--bq-linea); }
+    .bq-agregar { min-height: 46px; font-size: 13px; background: transparent; border: 1px solid var(--bq-raya); }
+    .bq-foco { padding: 20px 18px 16px; font-size: 12px; gap: 6px; }
+    .bq-foco h3 { font-size: 19px; }
+    .bq-avance { height: 4px; margin-top: 14px; }
+    .bq-pendiente { padding: 14px 16px 16px; gap: 14px; font-size: 12.5px; }
+    .bq-pie button { font-size: 12px; }
+    .bq-suelta { padding: 12px 0; gap: 14px; font-size: 12.5px; line-height: 1.5; }
+    .bq-suelta small { font-size: 11.5px; margin-top: 2px; }
+    .bq-suelta > button.bq-poner { font-size: 12px; }
+    .bq-aviso { font-size: 12px; }
+    .bq-panel { padding: 18px; gap: 20px; border: 1px solid var(--bq-raya); }
+    .bq-dos button, .bq-opciones button, .bq-campo-form > span { font-size: 12px; }
+    .bq-dos button b { font-size: 13px; }
+    .jv-bq .bq-campo-form input[type="text"], .jv-bq .bq-campo-form input[type="time"], .jv-bq .bq-campo-form select, .jv-bq .bq-durlibre { font-size: 13.5px; }
+    /* Safari del iPhone agranda la página al tocar un campo de menos de 16px. */
+    @supports (-webkit-touch-callout: none) { .jv-bq .bq-campo input, .jv-bq .bq-campo-form input[type], .jv-bq .bq-campo-form select, .jv-bq .bq-tarea input, .jv-bq .bq-reng input { font-size: 16px !important; } }
+    .jv-bq .bq-gcal > div { background: transparent; padding: 0; font-size: 12px; min-height: 0; }
+    .bq-plegado > summary { font-size: 12px; font-weight: 500; background: transparent; border: 1px solid var(--bq-raya); }
+    .bq-area h4 { font-size: 12.5px; padding: 14px 16px 0; }
+    .bq-area h5 { font-size: 12px; padding: 10px 16px 0 28px; }
+    .bq-area { padding-bottom: 10px; }
+    .bq-reng { font-size: 12.5px; padding: 0 16px; }
+    .bq-reng.bq-hondo { padding-left: 28px; }
+    .bq-reng small { font-size: 11.5px; }
+    .jv-bq .bq-tarea input, .jv-bq .bq-reng input { font-size: 12.5px; }
+    .bq-dia { font-size: 12px; min-height: 40px; }
+    .bq-tododia { font-size: 11.5px; }
+    .bq-escala { font-size: 11px; }
+    .bq-cab.bq-chico { padding: 5px 8px; }
+    .bq-cab.bq-chico .bq-nom { font-size: 11.5px; line-height: 16px; font-weight: 600; letter-spacing: -0.02em; }
+    .bq-tarea.bq-chico, .bq-nota.bq-chico { padding-left: 10px; padding-right: 8px; }
+    .bq-tarea.bq-chico > button:first-child { font-size: 11.5px; line-height: 16px; padding-top: 7px; gap: 8px; }
+    .bq-nota.bq-chico { font-size: 11.5px; padding-top: 7px; }
+    .bq-campo.bq-chico { margin: 2px 8px 0 10px; }
+    .jv-bq .bq-campo.bq-chico input { font-size: 12px !important; }
+    .bq-acciones.bq-chico { padding: 6px 8px; gap: 4px; }
+    .bq-acciones.bq-chico > button, .bq-acciones.bq-chico > a { font-size: 11.5px; }
+    @media (max-width: 767px) {
+      .bq-borde { margin-left: -.75rem; margin-right: -.75rem; }
+      .bq-borde .bq-dias, .bq-dias.bq-borde { border-left: 0; border-right: 0; }
+      .bq-hoja { margin-left: -.75rem; margin-right: -.75rem; }
+      .bq-hoja > div:last-child { padding-left: .75rem; padding-right: .75rem; }
+      .bq-borde .bq-fila { grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+      .bq-borde .bq-hueco { border-right: 0; }
+      .jv-bq .bq-noentran { margin-left: 48px; }
+    }
+    @media (min-width: 1080px) {
+      .bq-pagina { grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr); gap: 44px; align-items: start; }
+      .bq-pagina.bq-sola { grid-template-columns: minmax(0, 1fr); }
+    }
+
     /* El panda flota abajo a la derecha: que nunca tape el final de una página */
     .jarvis-pad { padding-bottom: 96px !important; }
 
@@ -4403,14 +4489,14 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
 
   return (
-    <div className="jv-bq space-y-5">
+    <div className="jv-bq space-y-6">
       <div className="bq-titulo">
         <h2>{esHoy ? "Mi día" : DIAS[dayIdx].full + " " + dateObj.getDate()}</h2>
         <span>{esHoy ? `${DIAS[dayIdx].full} ${dateObj.getDate()}, ${bqHora(minAhora)}` : dateObj.toLocaleDateString("es-AR", { month: "long" })}
           {todas.length > 0 && ` · ${todas.filter(Boolean).length} de ${todas.length} ${todas.length === 1 ? "tarea" : "tareas"}`}</span>
       </div>
 
-      <div className="bq-dias">
+      <div className="bq-dias bq-borde">
         {DIAS.map((d, i) => (
           <button key={d.key} type="button" onClick={() => setSelectedDay(d.key)} aria-pressed={d.key === selectedDay} data-hoy={d.key === hoyKey ? "" : undefined} aria-label={d.full + " " + weekDates[i].getDate()}>
             {d.es}<b>{weekDates[i].getDate()}</b>
@@ -4438,11 +4524,14 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
           subseccionesPorSeccion={subseccionesPorSeccion}
         />
       )}
-      <GCalRenglonDia todoElDia={gcalTodoElDia} />
+      <div className="bq-gcal"><GCalRenglonDia todoElDia={gcalTodoElDia} /></div>
+
+      <div className={"bq-pagina" + (quedaron.length + sueltas.length + pasados.length ? "" : " bq-sola")}>
+      <div className="space-y-5">
 
       {linea.length === 0 && <p className="bq-suave">Todavía no hay bloques este día.</p>}
 
-      <div className="bq-linea">
+      <div className="bq-linea bq-borde">
         {actual && (
           <section style={{ background: bqCuerpo(colorActual) }}>
             <div className="bq-foco" style={{ background: colorActual, color: bqTinta(colorActual) }}>
@@ -4471,8 +4560,8 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
             </div>
           </section>
         )}
-        {!actual && esHoy && resto.length > 0 && <p className="bq-suave" style={{ paddingBottom: 8 }}>Libre ahora. Sigue a las {bqHora(resto[0].ini)}.</p>}
-        {!actual && esHoy && resto.length === 0 && linea.length > 0 && <p className="bq-suave">No quedan bloques por hoy.</p>}
+        {!actual && esHoy && resto.length > 0 && <p className="bq-suave" style={{ padding: "0 12px 10px" }}>Libre ahora. Sigue a las {bqHora(resto[0].ini)}.</p>}
+        {!actual && esHoy && resto.length === 0 && linea.length > 0 && <p className="bq-suave" style={{ padding: "0 12px" }}>No quedan bloques por hoy.</p>}
         <LineaBloques linea={resto} {...lineaProps} />
       </div>
       <BqNoEntran desplazados={agenda.desplazados} />
@@ -4485,6 +4574,8 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
 
       {aviso && <div className="bq-aviso" role="status"><span>{aviso.texto}</span><button type="button" onClick={() => { aviso.deshacer(); setAviso(null); }}>Deshacer</button></div>}
 
+      </div>
+      <div className="bq-costado">
       {quedaron.length > 0 && (
         <div>
           <h3 className="bq-sub">Quedó sin hacer</h3>
@@ -4549,9 +4640,11 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
           <button type="button" className="bq-agregar" style={{ justifyContent: "space-between", padding: "0 14px" }} aria-expanded={verAntes} onClick={() => setVerAntes(!verAntes)}>
             <span>Más temprano, {pasados.length} {pasados.length === 1 ? "bloque" : "bloques"}</span><span>{verAntes ? "Ocultar" : "Ver"}</span>
           </button>
-          {verAntes && <LineaBloques linea={pasados} {...lineaProps} />}
+          {verAntes && <LineaBloques borde linea={pasados} {...lineaProps} />}
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 }
@@ -5284,9 +5377,9 @@ function BloqueLinea({ x, dayKey, fecha, api, ahora, onEditarObjetivo }) {
   );
 }
 
-function LineaBloques({ linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
+function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
   return (
-    <div className="bq-linea">
+    <div className={"bq-linea" + (borde ? " bq-borde" : "")}>
       {linea.map((x, i) => (
         <React.Fragment key={x.b.id}>
           {x.hueco && i > 0 && <BqHueco desde={x.hueco.desde} hasta={x.hueco.hasta} onAgregar={() => onHueco(x.hueco)} />}
@@ -5446,15 +5539,15 @@ function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrast
     return () => ro.disconnect();
   }, []);
   const hIni = horaIni * 60, n = (24 * 60 - hIni) / BQ_PASO;
-  const wCol = (ancho - 46 - dias.length * 3) / dias.length;
+  const wCol = (ancho - 40 - dias.length * 6) / dias.length;
   const cols = dias.map((d) => bqColumnas(bqLinea(d.agenda), hIni));
   const alto = Array(n).fill(BQ_BASE);
   const pedidos = [];
   cols.forEach((its, k) => its.forEach((it) => {
-    const w = wCol / it.g.cols.length, letras = Math.max(6, Math.floor((w - 14) / 7.4)), chicas = Math.max(4, Math.floor((w - 38) / 7.3));
+    const w = wCol / it.g.cols.length, letras = Math.max(6, Math.floor((w - 18) / 6.8)), chicas = Math.max(4, Math.floor((w - 42) / 7));
     const tareas = bqTareas(it.b), abierto = abre === dias[k].dia.key + "|" + it.b.id;
-    pedidos.push([it.i0, it.i1, 9 + 17 * bqRenglones((it.cruce ? "00:00 " : "00:00 ") + bqNombre(it.b), letras)
-      + tareas.reduce((s, t) => s + 5 + 16 * bqRenglones(t.titulo, chicas - (t.nivel ? 2 : 0)), 0) + (it.notas || []).reduce((s, x) => s + 5 + 16 * bqRenglones("00:00 " + bqNombre(x.b), chicas + 2), 0) + (tareas.length || it.notas.length ? 6 : 0) + (abierto ? 76 : 0) + 2]);
+    pedidos.push([it.i0, it.i1, 12 + 16 * bqRenglones((it.cruce ? "00:00 " : "00:00 ") + bqNombre(it.b), letras)
+      + tareas.reduce((s, t) => s + 7 + 16 * bqRenglones(t.titulo, chicas - (t.nivel ? 2 : 0)), 0) + (it.notas || []).reduce((s, x) => s + 7 + 16 * bqRenglones("00:00 " + bqNombre(x.b), chicas + 2), 0) + (tareas.length || it.notas.length ? 10 : 0) + (abierto ? 78 : 0) + 2]);
   }));
   pedidos.sort((a, b) => (a[1] - a[0]) - (b[1] - b[0])).forEach((p) => {
     let s = 0;
@@ -5485,7 +5578,7 @@ function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrast
     document.addEventListener("pointerup", fin);
     document.addEventListener("pointercancel", fin);
   }
-  const plantilla = { display: "grid", gridTemplateColumns: `46px repeat(${dias.length}, minmax(0, 1fr))`, columnGap: 3 };
+  const plantilla = { display: "grid", gridTemplateColumns: `40px repeat(${dias.length}, minmax(0, 1fr))`, columnGap: 6 };
   return (
     <div className="bq-scroll">
       <div ref={caja} className="jarvis-grid" style={{ minWidth: 900 }}>
@@ -5681,7 +5774,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
   const gcalConectado = gcalVer.charAt(0) === "1";
 
   return (
-    <div className="jv-bq space-y-4">
+    <div className="jv-bq space-y-5">
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div className="min-w-0 flex-1 basis-[280px]">
           <h2>Semana</h2>
@@ -5822,11 +5915,11 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           onCancelar={() => setEditando(null)}
         />
       )}
-      <GCalRenglonDia todoElDia={[]} />
+      <div className="bq-gcal"><GCalRenglonDia todoElDia={[]} /></div>
 
       {esMobile && (
         <>
-          <div className="bq-dias">
+          <div className="bq-dias bq-borde">
             {diasOrdenados.map((d) => (
               <button key={d.key} type="button" onClick={() => { setDiaMobile(d.key); setCreando(null); }} aria-pressed={d.key === diaMobile} data-hoy={d.key === currentDay ? "" : undefined}>
                 {d.es}<b>{weekDates[DIAS.findIndex((x) => x.key === d.key)].getDate()}</b>
@@ -5835,7 +5928,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           </div>
           {tareasMobile.length > 0 && <p className="bq-suave">{tareasMobile.filter(Boolean).length} de {tareasMobile.length} {tareasMobile.length === 1 ? "tarea" : "tareas"}</p>}
           {datoMobile.gcalTodoElDia.map((e) => <div key={e.id} className="bq-tododia" style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), padding: "6px 10px" }}>{e.titulo}</div>)}
-          <LineaBloques linea={lineaMobile} dayKey={diaMobile} fecha={api.fechaDe(diaMobile)} api={api}
+          <LineaBloques borde linea={lineaMobile} dayKey={diaMobile} fecha={api.fechaDe(diaMobile)} api={api}
             minAhora={diaMobile === currentDay ? now.getHours() * 60 + now.getMinutes() : null}
             onHueco={(h) => setCreando({ dayKey: diaMobile, modo: "tiempo", hora: bqHoraISO(h.desde), duracion: h.hasta - h.desde })}
             onEditarObjetivo={null} />
@@ -5855,8 +5948,9 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           onCrear={(dayKey, hora) => setCreando({ dayKey, modo: "tiempo", hora, duracion: 60 })} />
       )}
 
-      {/* Franja "Sin horario": tareas del día con día asignado pero sin hora, agrupadas por subárea */}
-      <div>
+      {/* Franja "Sin horario": tareas del día con día asignado pero sin hora, agrupadas por
+          subárea. Siete tarjetas vacías sólo ocupan lugar: para soltar está la cabecera del día. */}
+      <div hidden={!diasOrdenados.some((d) => pendientesDelDia(d.key, objetivos).some((o) => areaVisible(itemArea(o))))}>
         <div className="text-[11px] uppercase tracking-wide text-neutral-500 font-medium mb-2">Sin horario fijo — por día y subárea</div>
         <div className="jarvis-7col grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
           {diasOrdenados.map((d) => {
@@ -15409,7 +15503,7 @@ function HojaZoom({ children, clave, justo }) {
   const pz = useRef(null);
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   return (
-    <div className={"relative min-h-[70vh] overflow-auto" + (justo ? "" : " rounded-2xl bg-white dark:bg-neutral-900")} style={{ touchAction: "pan-x pan-y" }}
+    <div className={"relative min-h-[70vh] overflow-auto" + (justo ? " bq-hoja" : " rounded-2xl bg-white dark:bg-neutral-900")} style={{ touchAction: "pan-x pan-y" }}
       onTouchStart={(e) => { if (e.touches.length === 2) pz.current = { d: dist(e.touches), z: zoom }; }}
       onTouchMove={(e) => { if (e.touches.length === 2 && pz.current) setZoom(pz.current.z * dist(e.touches) / pz.current.d); }}
       onTouchEnd={(e) => { if (e.touches.length < 2) pz.current = null; }}
@@ -15525,7 +15619,7 @@ function NotaMiDia({ api }) {
           {total > 0 && <span>{hechos} de {total} {total === 1 ? "tarea" : "tareas"}</span>}
         </div>
         {linea.length === 0 && <p className="bq-suave">No hay bloques este día.</p>}
-        <div className="bq-linea">
+        <div className="bq-linea bq-borde">
           {linea.map((x) => {
             const b = x.b, color = bqColor(b);
             return (
@@ -17889,7 +17983,7 @@ function App() {
         </div>
       )}
 
-      <div className="jarvis-pad max-w-[1600px] mx-auto px-4 sm:px-6 py-6">
+      <div className={"jarvis-pad max-w-[1600px] mx-auto px-4 sm:px-6 py-6" + (tab === "dia" || tab === "semana" ? " jarvis-ancha" : "")}>
         <AyudaPestana
           tabKey={tab}
           etiqueta={(tabs.find((t) => t.key === tab) || {}).label || "esta pestaña"}
