@@ -1626,11 +1626,9 @@
        ================================================================== -->
   <script>
     (function () {
-      // 2026-11-16: además de leer, Jarvis ESCRIBE sus avisos en un calendario
-      // propio ("Jarvis"), con alarma: así el celular avisa con la app cerrada.
-      // Hace falta el permiso completo del Calendario (leer + escribir).
-      var SCOPE = "https://www.googleapis.com/auth/calendar";
-      var SYNC = "martin:gcal_sync";        // { calId, eventos: { clave: {id, firma} }, ultima, error }
+      // Sólo LEE. Hasta el 2026-12-22 también escribía los avisos en un calendario
+      // "Jarvis"; Martín lo sacó: no quiere ver lo mismo dos veces en Google.
+      var SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
       var KEY = "martin:gcal";
       var TOK = "jarvis:gcal_token";
       var DIAS = 14;
@@ -1662,7 +1660,7 @@
           // Si el servidor leyó DESPUÉS de la última respuesta que vio esta
           // pantalla, manda lo que dejó anotado él.
           servidor: d.servidor && d.ultima && +new Date(d.ultima) > servidor.visto
-            ? { correo: servidor.correo, motivo: "", escribe: !!d.servidorEscribe, visto: servidor.visto } : servidor,
+            ? { correo: servidor.correo, motivo: "", visto: servidor.visto } : servidor,
           hayCuenta: !!usuario()
         };
       }
@@ -1778,7 +1776,7 @@
       function conectar() {
         var u = usuario();
         if (!u) { errorUlt = "Primero entrá a Jarvis con tu cuenta de Google."; avisar(); return Promise.reject(new Error(errorUlt)); }
-        var yaConectado = !!leer().conectado && !!leer().escribe;
+        var yaConectado = !!leer().conectado;
         var p = new firebase.auth.GoogleAuthProvider();
         p.addScope(SCOPE);
         var params = { login_hint: u.email || "", include_granted_scopes: "true" };
@@ -1789,9 +1787,9 @@
           var tok = r && r.credential && r.credential.accessToken;
           if (!tok) throw new Error("Google no devolvió el permiso del Calendario.");
           sessionStorage.setItem(TOK, JSON.stringify({ token: tok, uid: u.uid, exp: Date.now() + 55 * 60 * 1000 }));
-          var d = leer(); d.conectado = true; d.escribe = true; delete d.apagado; d.email = u.email || ""; guardar(d);
+          var d = leer(); d.conectado = true; delete d.apagado; d.email = u.email || ""; guardar(d);
           ocupado = false;
-          return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
+          return actualizar().then(function (r) { return r; });
         }).catch(function (e) {
           ocupado = false;
           if (!errorUlt) errorUlt = explicar(e);
@@ -1806,7 +1804,7 @@
       // cuenta de servicio de Jarvis, lo lee el servidor (cerebro) cada pocos
       // minutos, sin permisos que venzan y con la app cerrada. Acá sólo se le
       // pide que lea YA (al abrir, al volver a la app o con "Actualizar").
-      var servidor = { correo: "", motivo: "", escribe: null, visto: 0 };
+      var servidor = { correo: "", motivo: "", visto: 0 };
       var pidiendo = null;
       function porServidor() { return !!leer().servidor; }
       function leerServidor() {
@@ -1822,7 +1820,7 @@
             return j;
           });
         }).then(function (j) {
-          servidor = { correo: j.correo || "", motivo: j.motivo || "", escribe: j.escribe == null ? null : j.escribe, visto: Date.now() };
+          servidor = { correo: j.correo || "", motivo: j.motivo || "", visto: Date.now() };
           errorUlt = "";
           return j;
         }).finally(function () { pidiendo = null; ocupado = false; avisar(); });
@@ -1854,7 +1852,7 @@
       }
       function refrescarNavegador() {
         if (!tokenVigente()) return conectar();
-        return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
+        return actualizar().then(function (r) { return r; });
       }
 
       function desconectar() {
@@ -1873,150 +1871,7 @@
         });
       }
 
-      // ── AVISOS → GOOGLE CALENDAR ──────────────────────────────────────────
-      // Cada marca de la campanita (window.JarvisNotif) se vuelve un evento con
-      // alarma en el calendario "Jarvis". La clave de la marca viaja en el
-      // evento (extendedProperties) y en martin:gcal_sync, así que la compu y
-      // el celular no duplican: si cambia la hora se actualiza, si se apaga el
-      // aviso se borra. Sólo corre con el permiso vivo (dura una hora): lo que
-      // cambie sin permiso se manda la próxima vez que se abra con permiso.
-      //   · rutina y bloques del día ("Monday::…") → NO van: decisión de Martín
-      //     (2026-11-16), la rutina no se carga en el Calendar
-      //   · objetivo semanal (obj::…)  → UN evento, el de esta semana
-      //   · evento con fecha           → ese día
-      //   · recurrente mensual         → se repite cada mes ese día
-      var DIAS_SEM = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-      var RR_DIA = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-      var TZ = (function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Argentina/Buenos_Aires"; } catch (_) { return "America/Argentina/Buenos_Aires"; } })();
-      var sincronizando = false, pendiente = false, timerSync = null;
-
-      function leerSync() { try { return JSON.parse(localStorage.getItem(SYNC) || "null") || {}; } catch (_) { return {}; } }
-      function guardarSync(o) {
-        var v = JSON.stringify(o);
-        if (window.storage && window.storage.set) window.storage.set(SYNC, v);
-        else { try { localStorage.setItem(SYNC, v); } catch (_) {} }
-      }
-      function sumarMin(fecha, hora, min) {
-        var p = fecha.split("-").map(Number), h = String(hora).split(":").map(Number);
-        var d = new Date(p[0], p[1] - 1, p[2], h[0] || 0, (h[1] || 0) + min);
-        return fechaLocal(d) + "T" + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":00";
-      }
-      // Fecha de un día de la semana EN LA SEMANA ACTUAL (que arranca el domingo).
-      function fechaDeDia(dia) {
-        var i = DIAS_SEM.indexOf(dia); if (i < 0) return null;
-        var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay() + i);
-        return fechaLocal(d);
-      }
-      function eventoDeMarca(clave, m, antGral) {
-        if (!m || !m.hora || m.prueba) return null;
-        var fecha = null, rrule = null;
-        if (m.diaMes) {
-          var hoy = new Date(); var d = new Date(hoy.getFullYear(), hoy.getMonth(), +m.diaMes);
-          if (d < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) d = new Date(hoy.getFullYear(), hoy.getMonth() + 1, +m.diaMes);
-          fecha = fechaLocal(d); rrule = "RRULE:FREQ=MONTHLY;BYMONTHDAY=" + (+m.diaMes);
-        } else if (m.fecha) {
-          fecha = m.fecha;
-        } else if (m.dia) {
-          if (String(clave).indexOf("obj::") !== 0) return null;   // rutina: no va al Calendar
-          fecha = fechaDeDia(m.dia);
-        }
-        if (!fecha) return null;
-        var dur = Math.max(5, +m.duracion || 30);
-        var ant = (m.ant === 0 || m.ant) ? +m.ant : antGral;
-        var ev = {
-          summary: m.titulo || "Actividad",
-          description: (m.area ? m.area + " · " : "") + "Aviso de Jarvis. Se maneja desde la campanita de Jarvis.",
-          start: { dateTime: sumarMin(fecha, m.hora, 0), timeZone: TZ },
-          end: { dateTime: sumarMin(fecha, m.hora, dur), timeZone: TZ },
-          reminders: { useDefault: false, overrides: [{ method: "popup", minutes: Math.max(0, Math.min(40320, ant)) }] },
-          extendedProperties: { private: { jarvis: String(clave) } }
-        };
-        if (rrule) ev.recurrence = [rrule];
-        return ev;
-      }
-      function asegurarCalendario(tok, st) {
-        if (st.calId) {
-          return api("calendars/" + encodeURIComponent(st.calId), tok).then(function () { return st.calId; }, function (e) {
-            if (e && (e.status === 404 || e.status === 410)) { st.calId = null; st.eventos = {}; return asegurarCalendario(tok, st); }
-            throw e;
-          });
-        }
-        return api("users/me/calendarList?maxResults=250", tok).then(function (l) {
-          var ya = (l.items || []).filter(function (c) { return c.summary === "Jarvis" && c.accessRole === "owner"; })[0];
-          if (ya) return ya.id;
-          return api("calendars", tok, "POST", { summary: "Jarvis", description: "Avisos que crea Jarvis. Apagalo acá para silenciarlos.", timeZone: TZ })
-            .then(function (c) { return c.id; });
-        }).then(function (id) { st.calId = id; return id; });
-      }
-
-      function sincronizarAvisos() {
-        var tok = tokenVigente(), d = leer(), N = window.JarvisNotif;
-        if (d.servidor && d.servidorEscribe) return Promise.resolve(null);   // ya lo hace el servidor
-        if (!tok || !d.conectado || !d.escribe || !N) return Promise.resolve(null);
-        if (sincronizando) { pendiente = true; return Promise.resolve(null); }
-        sincronizando = true;
-        var st = leerSync(); st.eventos = st.eventos || {};
-        var antGral = N.anticipacion();
-        var marcas = N.lista(), quiero = {};
-        Object.keys(marcas).forEach(function (k) {
-          try { if (typeof window.JarvisNotifSaltear === "function" && window.JarvisNotifSaltear(k, marcas[k])) return; } catch (_) {}
-          var ev = eventoDeMarca(k, marcas[k], antGral);
-          if (ev) quiero[k] = ev;
-        });
-        var hechos = 0;
-        return asegurarCalendario(tok, st).then(function (calId) {
-          var base = "calendars/" + encodeURIComponent(calId) + "/events";
-          var pasos = [];
-          // Borrar lo que ya no tiene aviso.
-          Object.keys(st.eventos).forEach(function (k) {
-            if (quiero[k]) return;
-            var e = st.eventos[k];
-            pasos.push(function () {
-              return api(base + "/" + encodeURIComponent(e.id), tok, "DELETE").catch(function (er) { if (!(er && (er.status === 404 || er.status === 410))) throw er; })
-                .then(function () { delete st.eventos[k]; hechos++; });
-            });
-          });
-          // Crear o actualizar lo que cambió.
-          Object.keys(quiero).forEach(function (k) {
-            var firma = JSON.stringify(quiero[k]), e = st.eventos[k];
-            if (e && e.firma === firma) return;
-            pasos.push(function () {
-              var req = e ? api(base + "/" + encodeURIComponent(e.id), tok, "PUT", quiero[k]).catch(function (er) {
-                if (er && (er.status === 404 || er.status === 410)) return api(base, tok, "POST", quiero[k]);
-                throw er;
-              }) : api(base, tok, "POST", quiero[k]);
-              return req.then(function (r) { st.eventos[k] = { id: r.id, firma: firma }; hechos++; });
-            });
-          });
-          // De a uno, para no chocar con el límite de Google.
-          return pasos.reduce(function (pr, f) { return pr.then(f); }, Promise.resolve());
-        }).then(function () {
-          st.ultima = new Date().toISOString(); st.error = ""; guardarSync(st);
-          return hechos;
-        }).catch(function (e) {
-          st.error = (e && e.status === 403) ? "SIN_PERMISO_ESCRITURA" : ((e && e.message) || "error");
-          if (e && e.status === 403) { var dd = leer(); dd.escribe = false; guardar(dd); }
-          if (e && e.status === 401) { try { sessionStorage.removeItem(TOK); } catch (_) {} }
-          guardarSync(st);
-          throw e;
-        }).finally(function () {
-          sincronizando = false; avisar();
-          if (pendiente) { pendiente = false; programarSync(); }
-        });
-      }
-      function programarSync() {
-        clearTimeout(timerSync);
-        timerSync = setTimeout(function () { sincronizarAvisos().catch(function () {}); }, 3000);
-      }
-      // Cada vez que cambia una campanita, se manda a Calendar (si hay permiso).
-      setTimeout(function () { if (window.JarvisNotif && window.JarvisNotif.onCambio) window.JarvisNotif.onCambio(programarSync); }, 0);
-      function estadoSync() {
-        var st = leerSync(), d = leer();
-        return { activo: !!(d.conectado && d.escribe), cuantos: Object.keys(st.eventos || {}).length, ultima: st.ultima || null, error: st.error || "" };
-      }
-
       window.JarvisGCal = {
-        sincronizarAvisos: sincronizarAvisos, programarSync: programarSync, estadoSync: estadoSync,
         conectar: conectar, actualizar: actualizar, refrescar: refrescar, desconectar: desconectar,
         leerServidor: leerServidor, releer: avisar,
         otras: function () { try { return JSON.parse(localStorage.getItem("martin:gcal_cuentas") || "[]") || []; } catch (_) { return []; } },
@@ -14124,23 +13979,23 @@ function GCalPermanente({ st, api, btn }) {
   };
   const caja = "mt-3 text-[13px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-2";
   const listo = st.permanente && !sv.motivo;
-  if (listo && sv.escribe !== false) {
+  if (listo) {
     return (
       <div className={caja}>
         <div className="font-semibold">Conexión permanente activa</div>
-        <div className="text-neutral-500">Jarvis lee tu Google Calendar solo cada hora, y al momento cuando abrís la app.{sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario “Jarvis”." : ""}</div>
+        <div className="text-neutral-500">Jarvis lee tu Google Calendar solo cada hora, y al momento cuando abrís la app. No escribe nada en Google.</div>
       </div>
     );
   }
   return (
     <div className={caja}>
-      <div className="font-semibold">{listo ? "Falta un paso: que tus eventos lleguen a Google" : "Dejar la conexión permanente"}</div>
+      <div className="font-semibold">Dejar la conexión permanente</div>
       {!sv.correo ? (
         <div className="text-neutral-500">{st.ocupado ? "Consultando al servidor…" : "El servidor de Jarvis todavía no tiene esta función: falta pegar la versión nueva en Cloudflare."}</div>
       ) : (
         <>
           <div className="text-neutral-500">
-            En la compu, abrí Google Calendar › Configuración › {listo ? "calendario “Jarvis”" : "tu calendario"} › “Compartir con determinadas personas”, y agregá esta dirección con el permiso “{listo ? "Hacer cambios en los eventos" : "Ver todos los detalles de los eventos"}”:
+            En la compu, abrí Google Calendar › Configuración › Configuración de mis calendarios › el que lleva tu nombre › “Compartir con determinadas personas”, y agregá esta dirección con el permiso “Ver todos los detalles de los eventos”:
           </div>
           <div className="font-mono text-[12px] break-all select-all">{sv.correo}</div>
           <div className="flex gap-2 flex-wrap">
@@ -14256,7 +14111,7 @@ function GoogleCalendarCard() {
       {!st.conectado ? (
         <>
           <p style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 }}>
-            Jarvis lee los eventos de tus calendarios de Google (los próximos 14 días) y escribe los avisos de tus objetivos y eventos (la rutina no) en un calendario propio, “Jarvis”, con alarma: el celular te avisa aunque Jarvis esté cerrado.
+            Jarvis lee los eventos de tus calendarios de Google y los muestra en Mi día y en Semana. No escribe nada en Google.
           </p>
           <button onClick={() => api.conectar().catch(() => {})} disabled={st.ocupado || !st.hayCuenta} className={btnPrincipal}>
             <Calendar size={15} /> {st.ocupado ? "Conectando…" : "Conectar Google Calendar"}
@@ -14287,38 +14142,6 @@ function GoogleCalendarCard() {
           </div>
           <GCalPermanente st={st} api={api} btn={btnSecundario} />
           {window.JARVIS_PLANTILLA && <GCalOtrasCuentas st={st} api={api} btn={btnSecundario} />}
-          {(() => {
-            const sy = api.estadoSync ? api.estadoSync() : null;
-            if (!sy || (st.permanente && st.servidor.escribe)) return null;
-            const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
-            return (
-              <div className="mt-3 text-[12px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-1.5">
-                <div className="font-semibold">Avisos en Google Calendar</div>
-                {!sy.activo ? (
-                  <>
-                    <div className="text-neutral-500">Falta darle a Jarvis permiso para <b>escribir</b> en tu Calendario (hoy sólo puede leer).</div>
-                    <button onClick={() => api.conectar().catch(() => {})} disabled={st.ocupado} className={btnPrincipal}>
-                      <CalendarPlus size={14} /> Dar permiso y mandar mis avisos
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="text-neutral-500">
-                      {sy.cuantos} {sy.cuantos === 1 ? "aviso" : "avisos"} en el calendario “Jarvis”{cuando ? " · última vez " + cuando : ""}.
-                      {" "}Se manda solo cada vez que prendés o cambiás una campanita, mientras el permiso esté vivo (dura una hora; “Actualizar” lo renueva).
-                    </div>
-                    <button onClick={() => (st.tokenVivo ? api.sincronizarAvisos() : api.refrescar()).catch(() => {})} disabled={st.ocupado} className={btnSecundario}>
-                      <RefreshCw size={14} /> Mandar mis avisos ahora
-                    </button>
-                  </>
-                )}
-                {sy.error === "SIN_PERMISO_ESCRITURA" && (
-                  <div className="text-amber-700 dark:text-amber-300">Google no dejó escribir: en la ventanita hay que dejar tildado el permiso del Calendario. Volvé a tocar “Dar permiso”.</div>
-                )}
-                {sy.error && sy.error !== "SIN_PERMISO_ESCRITURA" && <div className="text-amber-700 dark:text-amber-300">No pude escribir en Calendar: {sy.error}</div>}
-              </div>
-            );
-          })()}
         </>
       )}
 
@@ -16698,7 +16521,7 @@ const AYUDA = {
       ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexión permanente, además se lee solo cada hora."],
       ["Este aparato manda / La nube manda", "reparan la cuenta cuando un aparato muestra datos viejos."],
     ],
-    reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "En Google, Jarvis sólo escribe en su propio calendario, “Jarvis”: tus otros calendarios no los toca."],
+    reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "Jarvis sólo LEE tu Google Calendar: no crea ni cambia eventos allá."],
   },
 };
 
