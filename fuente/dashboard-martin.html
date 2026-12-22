@@ -409,9 +409,6 @@
 
     .bq-foco { padding: 18px 16px; text-align: center; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
     .bq-foco h3 { font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -0.04em; text-wrap: balance; overflow-wrap: anywhere; }
-    .bq-avance { height: 6px; margin-top: 12px; background: rgba(128, 120, 105, .45); overflow: hidden; }
-    .bq-avance i { display: block; height: 100%; background: currentColor; transform-origin: left; }
-    .bq-puntas { display: flex; justify-content: space-between; }
     .bq-pendiente { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.4; color: var(--bq-tinta); }
     .bq-pie { display: flex; flex-wrap: wrap; gap: 8px; }
     .bq-pie button { min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600; border: 1px solid var(--bq-raya); color: var(--bq-tinta); }
@@ -511,7 +508,6 @@
     .bq-agregar { min-height: 46px; font-size: 13px; background: transparent; border: 1px solid var(--bq-raya); }
     .bq-foco { padding: 20px 18px 16px; font-size: 12px; gap: 6px; }
     .bq-foco h3 { font-size: 19px; }
-    .bq-avance { height: 4px; margin-top: 14px; }
     .bq-pendiente { padding: 14px 16px 16px; gap: 14px; font-size: 12.5px; }
     .bq-pie button { font-size: 12px; }
     .bq-suelta { padding: 12px 0; gap: 14px; font-size: 12.5px; line-height: 1.5; }
@@ -558,6 +554,27 @@
       .bq-pagina { grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr); gap: 44px; align-items: start; }
       .bq-pagina.bq-sola { grid-template-columns: minmax(0, 1fr); }
     }
+
+    /* ── La línea de "ahora": la hora exacta, a la izquierda, y dónde estamos ── */
+    .bq-aqui { position: absolute; left: 0; right: 0; height: 0; z-index: 3; pointer-events: none; }
+    .bq-aqui::after { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--bq-tinta); box-shadow: 0 0 0 1px var(--bq-panel); }
+    .bq-aqui b { position: absolute; left: 0; top: -9px; z-index: 1; height: 18px; line-height: 18px; min-width: 46px; padding: 0 4px; text-align: center; font-size: 11.5px; font-weight: 700; letter-spacing: -0.03em; background: var(--bq-tinta); color: var(--bq-panel); }
+    .bq-fila { position: relative; }
+    .bq-borde .bq-aqui b { left: 4px; }
+    .bq-aqui-sola { position: relative; height: 22px; }
+    .bq-aqui-sola .bq-aqui { top: 11px; }
+    /* El texto corta la línea en lugar de quedar tachado. */
+    .bq-ahora { outline: none; }
+    .bq-ahora .bq-cab { background-clip: padding-box; }
+    .bq-ahora:not(.bq-abs) .bq-nom, .bq-ahora:not(.bq-abs) .bq-cruce, .bq-ahora:not(.bq-abs) .bq-foco > * { position: relative; z-index: 4; background: inherit; padding-left: 8px; padding-right: 8px; }
+    .bq-ahora:not(.bq-abs) .bq-foco { align-items: center; background-clip: padding-box; }
+    .bq-ahora:not(.bq-abs) .bq-tarea > button:first-child > span:last-child, .bq-ahora:not(.bq-abs) .bq-nota { position: relative; z-index: 4; background: var(--bq-cuerpo); justify-self: start; padding-right: 8px; }
+    .bq-ahora:not(.bq-abs) .bq-casilla, .bq-ahora:not(.bq-abs) .bq-x, .bq-ahora:not(.bq-abs) .bq-acciones > * { position: relative; z-index: 4; background-color: var(--bq-cuerpo); }
+    .bq-ahora:not(.bq-abs) .bq-acciones > button[aria-pressed="true"] { background: var(--bq-tinta); }
+    .bq-aqui-sem { left: 0; right: 0; z-index: 0; }
+    .bq-aqui-sem::after { height: 1px; top: 0; box-shadow: none; opacity: .45; }
+    .bq-aqui-eje b { left: auto; right: 2px; min-width: 40px; font-size: 11px; }
+    .bq-aqui-eje::after { display: none; }
 
     /* El panda flota abajo a la derecha: que nunca tape el final de una página */
     .jarvis-pad { padding-bottom: 96px !important; }
@@ -4483,7 +4500,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     const o = objetivos.find((x) => String(x.id) === String(id));
     if (o) { setEditObjetivo(o); window.scrollTo({ top: 0, behavior: "smooth" }); }
   }
-  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, minAhora: esHoy ? minAhora : null, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
+  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
   const colorActual = actual ? bqColor(actual.b) : null;
   const tareasActual = actual ? bqTareas(actual.b) : [];
   const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
@@ -4533,12 +4550,12 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
 
       <div className="bq-linea bq-borde">
         {actual && (
-          <section style={{ background: bqCuerpo(colorActual) }}>
+          <div className="bq-fila">
+          <div className="bq-hora"><b>{bqHora(actual.ini)}</b><span>{bqDur(actual.fin - actual.ini)}</span></div>
+          <section className="bq-caja bq-ahora" style={{ background: bqCuerpo(colorActual), "--bq-cuerpo": bqCuerpo(colorActual) }}>
             <div className="bq-foco" style={{ background: colorActual, color: bqTinta(colorActual) }}>
-              <span>Ahora, hasta las {bqHora(actual.fin)}</span>
+              <span>Hasta las {bqHora(actual.fin)}, queda {bqDur(actual.fin - minAhora)}</span>
               <h3>{bqNombre(actual.b)}</h3>
-              <div className="bq-avance"><i style={{ transform: `scaleX(${Math.min(1, (minAhora - actual.ini) / (actual.fin - actual.ini))})` }} /></div>
-              <div className="bq-puntas"><span>{bqHora(actual.ini)}</span><span>Queda {bqDur(actual.fin - minAhora)}</span></div>
             </div>
             <div className="bq-cuerpo" style={{ padding: "4px 16px 8px" }} key={actual.b.id}>
               {(actual.b.descripcion || actual.b.lugar) && <BqDetalle b={actual.b} />}
@@ -4559,9 +4576,11 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
               )}
             </div>
           </section>
+          <BqAqui min={minAhora} parte={(minAhora - actual.ini) / (actual.fin - actual.ini)} />
+          </div>
         )}
-        {!actual && esHoy && resto.length > 0 && <p className="bq-suave" style={{ padding: "0 12px 10px" }}>Libre ahora. Sigue a las {bqHora(resto[0].ini)}.</p>}
-        {!actual && esHoy && resto.length === 0 && linea.length > 0 && <p className="bq-suave" style={{ padding: "0 12px" }}>No quedan bloques por hoy.</p>}
+        {!actual && esHoy && linea.length > 0 && <BqAquiSola min={minAhora} />}
+        {!actual && esHoy && linea.length > 0 && <p className="bq-suave" style={{ padding: "2px 12px 8px 58px" }}>{resto.length ? `Libre. Sigue a las ${bqHora(resto[0].ini)}.` : "No quedan bloques por hoy."}</p>}
         <LineaBloques linea={resto} {...lineaProps} />
       </div>
       <BqNoEntran desplazados={agenda.desplazados} />
@@ -5273,14 +5292,22 @@ const BqNotas = ({ x, chico }) => (x.notas || []).map((n) => (
 
 // El marco de un bloque en la línea vertical: hora y duración a la izquierda,
 // franja de color con el nombre centrado y, si hay, el cuerpo con las tareas.
+// La línea de "ahora". En Semana de la compu va a escala; acá los bloques crecen
+// con sus tareas, así que baja por el bloque en proporción a lo que ya pasó.
+const BqAqui = ({ min, parte }) => (
+  <div className="bq-aqui" role="img" aria-label={"Ahora son las " + bqHora(min)}
+    style={parte == null ? undefined : { top: `calc(48px + ${parte} * (100% - 60px))` }}><b>{bqHora(min)}</b></div>
+);
+const BqAquiSola = ({ min }) => <div className="bq-aqui-sola"><BqAqui min={min} /></div>;
+
 function BqMarco({ x, alto, abierto, onCabecera, hecho, ahora, children, sobre }) {
   const color = bqColor(x.b);
   const muerta = x.b.tipo !== "gcal" && areaObsoleta(x.b.area);
   return (
     <div className="bq-fila">
       <div className="bq-hora"><b>{bqHora(x.ini)}</b><span>{bqDur(x.fin - x.ini)}</span></div>
-      <section data-bloque-drop={x.b.id} className={"bq-caja" + (hecho ? " bq-listo" : "") + (ahora ? " bq-ahora" : "") + (sobre ? " bq-sobre" : "")}
-        style={{ background: children ? bqCuerpo(color) : color, minHeight: alto }}>
+      <section data-bloque-drop={x.b.id} className={"bq-caja" + (hecho ? " bq-listo" : "") + (ahora != null ? " bq-ahora" : "") + (sobre ? " bq-sobre" : "")}
+        style={{ background: children ? bqCuerpo(color) : color, minHeight: ahora != null ? Math.max(alto, 92) : alto, "--bq-cuerpo": bqCuerpo(color) }}>
         <button type="button" className="bq-cab" onClick={onCabecera} aria-expanded={!!abierto}
           style={{ background: color, color: bqTinta(color), flex: children ? "0 0 auto" : "1 1 auto" }}>
           <span className="bq-nom">{hecho && <Check size={14} strokeWidth={3} />}{bqNombre(x.b)}</span>
@@ -5289,18 +5316,20 @@ function BqMarco({ x, alto, abierto, onCabecera, hecho, ahora, children, sobre }
         </button>
         {children || null}
       </section>
+      {ahora != null && <BqAqui min={ahora} parte={(ahora - x.ini) / (x.fin - x.ini)} />}
     </div>
   );
 }
 
-function BqHueco({ desde, hasta, onAgregar }) {
+function BqHueco({ desde, hasta, onAgregar, ahora }) {
   const min = hasta - desde;
   return (
     <div className="bq-fila">
       <div className="bq-hora"><span>{bqHora(desde)}</span></div>
-      <button type="button" className="bq-hueco" style={{ minHeight: bqAlto(min) }} onClick={onAgregar} aria-label={`Agregar un bloque a las ${bqHora(desde)}`}>
+      <button type="button" className="bq-hueco" style={{ minHeight: ahora != null ? Math.max(bqAlto(min), 92) : bqAlto(min) }} onClick={onAgregar} aria-label={`Agregar un bloque a las ${bqHora(desde)}`}>
         <span>{bqDur(min)} libres</span><Plus size={15} />
       </button>
+      {ahora != null && <BqAqui min={ahora} parte={(ahora - desde) / min} />}
     </div>
   );
 }
@@ -5377,16 +5406,29 @@ function BloqueLinea({ x, dayKey, fecha, api, ahora, onEditarObjetivo }) {
   );
 }
 
+// Dónde va la línea de "ahora": en el bloque que está corriendo, en el hueco, o
+// suelta (antes del primero, entre dos bloques pegados o después del último).
+function bqDondeEstoy(linea, min) {
+  if (min == null || !linea.length) return {};
+  const en = linea.findIndex((x) => !x.b.libre && min >= x.ini && min < x.fin);
+  if (en !== -1) return { bloque: en };
+  const sig = linea.findIndex((x) => x.ini > min);
+  if (sig === -1) return { suelta: linea.length };
+  return sig > 0 && linea[sig].hueco ? { hueco: sig } : { suelta: sig };
+}
+
 function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
+  const aqui = bqDondeEstoy(linea, minAhora);
   return (
     <div className={"bq-linea" + (borde ? " bq-borde" : "")}>
       {linea.map((x, i) => (
         <React.Fragment key={x.b.id}>
-          {x.hueco && i > 0 && <BqHueco desde={x.hueco.desde} hasta={x.hueco.hasta} onAgregar={() => onHueco(x.hueco)} />}
-          <BloqueLinea x={x} dayKey={dayKey} fecha={fecha} api={api} onEditarObjetivo={onEditarObjetivo}
-            ahora={minAhora != null && minAhora >= x.ini && minAhora < x.fin} />
+          {aqui.suelta === i && <BqAquiSola min={minAhora} />}
+          {x.hueco && i > 0 && <BqHueco desde={x.hueco.desde} hasta={x.hueco.hasta} onAgregar={() => onHueco(x.hueco)} ahora={aqui.hueco === i ? minAhora : null} />}
+          <BloqueLinea x={x} dayKey={dayKey} fecha={fecha} api={api} onEditarObjetivo={onEditarObjetivo} ahora={aqui.bloque === i ? minAhora : null} />
         </React.Fragment>
       ))}
+      {linea.length > 0 && aqui.suelta === linea.length && <BqAquiSola min={minAhora} />}
     </div>
   );
 }
@@ -5527,7 +5569,7 @@ function bqColumnas(linea, hIni) {
   return items;
 }
 
-function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrastrando, soltarEn, onDia, onEditar, onCrear }) {
+function GrillaBloques({ minAhora, dias, horaIni, hoyKey, weekDates, api, editMode, arrastrando, soltarEn, onDia, onEditar, onCrear }) {
   const caja = useRef(null);
   const [ancho, setAncho] = useState(1100);
   const [abre, setAbre] = useState("");
@@ -5578,6 +5620,9 @@ function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrast
     document.addEventListener("pointerup", fin);
     document.addEventListener("pointercancel", fin);
   }
+  // Dónde cae la hora exacta en una escala que se estira.
+  const pAhora = (minAhora - hIni) / BQ_PASO, iAhora = Math.floor(pAhora);
+  const yAhora = pAhora >= 0 && pAhora < n && dias.some((d) => d.dia.key === hoyKey) ? Y[iAhora] + (pAhora - iAhora) * alto[iAhora] : null;
   const plantilla = { display: "grid", gridTemplateColumns: `40px repeat(${dias.length}, minmax(0, 1fr))`, columnGap: 6 };
   return (
     <div className="bq-scroll">
@@ -5595,23 +5640,25 @@ function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrast
             );
           })}
         </div>
-        <div style={plantilla}>
+        <div style={{ ...plantilla, position: "relative" }}>
           <div style={{ position: "relative", height: Y[n] }}>
-            {Array.from({ length: 24 - horaIni }, (_, i) => <span key={i} className="bq-escala" style={{ top: Y[(i * 60) / BQ_PASO] + 3 }}>{horaIni + i}:00</span>)}
+            {yAhora != null && <div className="bq-aqui bq-aqui-eje" style={{ top: yAhora }} role="img" aria-label={"Ahora son las " + bqHora(minAhora)}><b>{bqHora(minAhora)}</b></div>}
+            {Array.from({ length: 24 - horaIni }, (_, i) => (yAhora != null && Math.abs(Y[(i * 60) / BQ_PASO] + 11 - yAhora) < 18) ? null : <span key={i} className="bq-escala" style={{ top: Y[(i * 60) / BQ_PASO] + 3 }}>{horaIni + i}:00</span>)}
           </div>
           {dias.map((d, k) => (
             <div key={d.dia.key} className="bq-col" style={{ height: Y[n] }} data-dia={d.dia.key} title="Tocá un hueco para agregar un bloque"
               onClick={(e) => { if (e.target === e.currentTarget) onCrear(d.dia.key, bqHoraISO(horaEn(e))); }}
               onDragOver={(e) => { if (arrastrando) e.preventDefault(); }} onDrop={(e) => soltarEn(e, d.dia.key, bqHoraISO(horaEn(e)))}>
+              {yAhora != null && <div className={"bq-aqui" + (d.dia.key === hoyKey ? "" : " bq-aqui-sem")} style={{ top: yAhora }} />}
               {cols[k].map((it) => {
                 const b = it.b, clave = d.dia.key + "|" + b.id, abierto = abre === clave, color = bqColor(b), tareas = bqTareas(b);
                 const hecho = api.bloqueHecho(d.dia.key, b.id), cuerpo = tareas.length > 0 || it.notas.length > 0 || abierto, nc = it.g.cols.length, fecha = api.fechaDe(d.dia.key);
                 const est = estira && estira.clave === clave ? estira : null;
                 const fondoY = est ? Y[Math.min(n, it.i0 + Math.ceil(est.dur / BQ_PASO))] : Y[it.i1];
                 return (
-                  <section key={b.id} className={"bq-caja bq-abs" + (hecho ? " bq-listo" : "") + (est ? " bq-estirando" : "")}
+                  <section key={b.id} className={"bq-caja bq-abs" + (d.dia.key === hoyKey && minAhora >= it.ini && minAhora < it.fin ? " bq-ahora" : "") + (hecho ? " bq-listo" : "") + (est ? " bq-estirando" : "")}
                     title={`${bqNombre(b)} · ${bqHora(it.ini)} a ${bqHora(it.fin)} (${bqDur(it.fin - it.ini)}) · ${b.area}${it.cruce ? "\n" + it.cruce : ""}`}
-                    style={{ top: Y[it.i0], height: Math.max(4, fondoY - Y[it.i0] - 2), left: `calc(${(it.col * 100) / nc}% + ${it.col ? 1 : 0}px)`, width: `calc(${100 / nc}% - ${it.col ? 1 : 0}px)`, background: cuerpo ? bqCuerpo(color) : color }}>
+                    style={{ top: Y[it.i0], height: Math.max(4, fondoY - Y[it.i0] - 2), left: `calc(${(it.col * 100) / nc}% + ${it.col ? 1 : 0}px)`, width: `calc(${100 / nc}% - ${it.col ? 1 : 0}px)`, background: cuerpo ? bqCuerpo(color) : color, "--bq-cuerpo": bqCuerpo(color) }}>
                     <button type="button" className="bq-cab bq-chico" aria-expanded={abierto}
                       onClick={() => { if (editMode && b.tipo === "gcal") { if (b.link) window.open(b.link, "_blank", "noopener"); } else if (editMode) onEditar(d.dia.key, b); else setAbre(abierto ? "" : clave); }}
                       style={{ background: color, color: bqTinta(color), flex: cuerpo ? "0 0 auto" : "1 1 auto" }}>
@@ -5942,7 +5989,7 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           : <button type="button" className="bq-agregar" onClick={() => setCreando({ dayKey: esMobile ? diaMobile : currentDay, modo: "tarea" })}><Plus size={16} /> Agregar</button>}
       </div>
       {!esMobile && (
-        <GrillaBloques dias={diasData} horaIni={horaIni} hoyKey={currentDay} weekDates={weekDates} api={api} editMode={editMode} arrastrando={dragId != null}
+        <GrillaBloques minAhora={now.getHours() * 60 + now.getMinutes()} dias={diasData} horaIni={horaIni} hoyKey={currentDay} weekDates={weekDates} api={api} editMode={editMode} arrastrando={dragId != null}
           soltarEn={dropEn} onDia={(k) => { setSelectedDay(k); setTab("dia"); }}
           onEditar={(dayKey, bloque) => { setEditando({ dayKey, bloque }); setCreando(null); window.scrollTo({ top: 0, behavior: "smooth" }); }}
           onCrear={(dayKey, hora) => setCreando({ dayKey, modo: "tiempo", hora, duracion: 60 })} />
@@ -15569,6 +15616,7 @@ function NotaMiDia({ api }) {
   const total = linea.reduce((k, x) => k + bqTareas(x.b).length, 0);
   const hechos = linea.reduce((k, x) => k + bqTareas(x.b).filter((t) => bqHecha(api, x.b, t)).length, 0);
   const [nuevo, setNuevo] = useState(false);
+  const aqui = bqDondeEstoy(linea, esHoy ? minAhora : null);
   const dObj = DIAS.find((d) => d.key === dia) || {};
   const fechaTxt = fecha ? (() => { const [y, m, d] = fecha.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-AR", { day: "numeric", month: "long" }); })() : "";
   return (
@@ -15620,10 +15668,12 @@ function NotaMiDia({ api }) {
         </div>
         {linea.length === 0 && <p className="bq-suave">No hay bloques este día.</p>}
         <div className="bq-linea bq-borde">
-          {linea.map((x) => {
+          {linea.map((x, i) => {
             const b = x.b, color = bqColor(b);
             return (
-              <BqMarco key={b.id} x={x} alto={42} abierto ahora={esHoy && minAhora >= x.ini && minAhora < x.fin} sobre={!!arrastre && arrastre.sobre === b.id}
+              <React.Fragment key={b.id}>
+              {(aqui.suelta === i || aqui.hueco === i) && <BqAquiSola min={minAhora} />}
+              <BqMarco x={x} alto={42} abierto ahora={aqui.bloque === i ? minAhora : null} sobre={!!arrastre && arrastre.sobre === b.id}
                 hecho={api.bloqueHecho(dia, b.id)}
                 onCabecera={() => { if (sel.length) moverA(b.id); else { const el = nuevosRef.current[b.id]; if (el) el.focus(); } }}>
                 <div className="bq-cuerpo">
@@ -15652,8 +15702,10 @@ function NotaMiDia({ api }) {
                   <BqCampo nombre={bqNombre(b)} color={color} inputRef={(el) => { nuevosRef.current[b.id] = el; }} onAgregar={(l) => l.forEach((t) => api.todo.agregar(fecha, b.id, t))} />
                 </div>
               </BqMarco>
+              </React.Fragment>
             );
           })}
+          {linea.length > 0 && aqui.suelta === linea.length && <BqAquiSola min={minAhora} />}
         </div>
         <div style={{ marginTop: 10 }}>
           {nuevo ? <AgregarPanel key={dia} dayKey={dia} api={api} inicial={{ modo: "tiempo" }} onCerrar={() => setNuevo(false)} />
@@ -17659,8 +17711,10 @@ function App() {
 
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(id);
+    let id;
+    const tic = () => { setNow(new Date()); id = setTimeout(tic, 60000 - (Date.now() % 60000) + 30); };
+    id = setTimeout(tic, 60000 - (Date.now() % 60000) + 30);
+    return () => clearTimeout(id);
   }, []);
 
   // Avisos de objetivos que ya no corresponden: cumplido, archivado, borrado
