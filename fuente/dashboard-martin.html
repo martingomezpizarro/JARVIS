@@ -3273,6 +3273,18 @@ function semanaVencida(semKey, ahora) {
   return (ahora ? new Date(ahora) : new Date()) >= vence;
 }
 
+// Los tildes de las subtareas de la RUTINA valen por una semana: en el corte
+// del domingo se destildan solos. El mapa guarda en `__corte` a qué semana
+// pertenece. Un mapa con tildes y sin marca (los de antes de esta regla) no se
+// borra en medio de la semana: se le anota la vigente y vence el domingo.
+function checklistsVigentes(mapa, ahora) {
+  const m = mapa || {};
+  if (!Object.keys(m).length) return m;
+  const corte = ultimoCorteSemanal(ahora).toISOString();
+  if (!m.__corte) return { ...m, __corte: corte };
+  return m.__corte >= corte ? m : {};
+}
+
 // La grilla del MES se lee de lunes a domingo (su cabecera dice LUN…DOM), pero
 // el resto del dashboard trabaja con semanas que arrancan el domingo, como el
 // Sheets. Si el mes se armaba con getInicioDeSemana quedaba corrido un día: el
@@ -4355,7 +4367,8 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   const otrosGrupos = agruparPorSubarea(otrosSinHorario);
 
   function toggleChecklist(bloqueId, subId) {
-    // La clave NO incluye el día: la misma subtarea queda marcada en todos los días
+    // La clave NO incluye el día: la misma subtarea queda marcada en todos los
+    // días de la semana, y se destilda sola en el corte del domingo.
     const key = `${bloqueId}-${subId}`;
     setChecklists({ ...checklists, [key]: !checklists[key] });
   }
@@ -17107,7 +17120,7 @@ function App() {
       setManuales(man);
       setAsignaciones(asig);
       setObjetivosState(objetivosFinales);
-      setChecklistsState(c);
+      setChecklistsState(checklistsVigentes(c, new Date()));
       setFeedbackState(f);
       setLoaded(true);
     })();
@@ -18117,6 +18130,11 @@ function App() {
   useEffect(() => {
     if (podarSemanaVencida(now) > 0) setRutinaTick((t) => t + 1);
   }, [now]);
+
+  // Y destilda las subtareas de la rutina (ver checklistsVigentes).
+  useEffect(() => {
+    if (loaded) setChecklistsState((prev) => checklistsVigentes(prev, now));
+  }, [now, loaded, checklists]);
 
   // El mismo corte desagenda los objetivos que no están acoplados a la rutina:
   // el domingo a las 10:00 la semana arranca con la rutina y lo acoplado a

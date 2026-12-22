@@ -3114,6 +3114,13 @@ function semanaVencida(semKey, ahora) {
   vence.setHours(HORA_CORTE_SEMANAL, 0, 0, 0);
   return (ahora ? new Date(ahora) : /* @__PURE__ */ new Date()) >= vence;
 }
+function checklistsVigentes(mapa, ahora) {
+  const m = mapa || {};
+  if (!Object.keys(m).length) return m;
+  const corte = ultimoCorteSemanal(ahora).toISOString();
+  if (!m.__corte) return { ...m, __corte: corte };
+  return m.__corte >= corte ? m : {};
+}
 function inicioSemanaLunes(date) {
   const d = new Date(date);
   d.setHours(0, 0, 0, 0);
@@ -14323,7 +14330,7 @@ function App() {
       setManuales(man);
       setAsignaciones(asig);
       setObjetivosState(objetivosFinales);
-      setChecklistsState(c);
+      setChecklistsState(checklistsVigentes(c, /* @__PURE__ */ new Date()));
       setFeedbackState(f);
       setLoaded(true);
     })();
@@ -15298,6 +15305,9 @@ function App() {
   useEffect(() => {
     if (podarSemanaVencida(now) > 0) setRutinaTick((t) => t + 1);
   }, [now]);
+  useEffect(() => {
+    if (loaded) setChecklistsState((prev) => checklistsVigentes(prev, now));
+  }, [now, loaded, checklists]);
   useEffect(() => {
     if (!loaded || corteObjRef.current === void 0) return;
     const corte = ultimoCorteSemanal(now).toISOString();
