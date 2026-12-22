@@ -1656,7 +1656,7 @@
         var d = leer();
         return {
           conectado: !!d.conectado, email: d.email || "", ultima: d.ultima || null,
-          eventos: d.eventos || [], calendarios: d.calendarios || [],
+          cuentas: d.cuentas || [], eventos: d.eventos || [], calendarios: d.calendarios || [],
           tokenVivo: !!tokenVigente(), error: errorUlt, ocupado: ocupado,
           permanente: !!d.servidor,
           // Si el servidor leyó DESPUÉS de la última respuesta que vio esta
@@ -2019,6 +2019,8 @@
         sincronizarAvisos: sincronizarAvisos, programarSync: programarSync, estadoSync: estadoSync,
         conectar: conectar, actualizar: actualizar, refrescar: refrescar, desconectar: desconectar,
         leerServidor: leerServidor, releer: avisar,
+        otras: function () { try { return JSON.parse(localStorage.getItem("martin:gcal_cuentas") || "[]") || []; } catch (_) { return []; } },
+        setOtras: function (l) { if (window.storage && window.storage.set) window.storage.set("martin:gcal_cuentas", JSON.stringify(l)); avisar(); },
         estado: estado, eventosDe: eventosDe, tokenVivo: function () { return !!tokenVigente(); },
         onCambio: function (cb) {
           oyentes.push(cb); cb(estado());
@@ -14126,7 +14128,7 @@ function GCalPermanente({ st, api, btn }) {
     return (
       <div className={caja}>
         <div className="font-semibold">Conexión permanente activa</div>
-        <div className="text-neutral-500">Jarvis lee tu Google Calendar solo cada pocos minutos, aunque la app esté cerrada.{sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario “Jarvis”." : ""}</div>
+        <div className="text-neutral-500">Jarvis lee tu Google Calendar solo cada hora, y al momento cuando abrís la app.{sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario “Jarvis”." : ""}</div>
       </div>
     );
   }
@@ -14148,6 +14150,51 @@ function GCalPermanente({ st, api, btn }) {
           {sv.motivo === "solo-disponibilidad" && <div className="text-amber-700 dark:text-amber-300">Está compartido, pero sólo como “libre/ocupado”: cambiá el permiso a “Ver todos los detalles”.</div>}
         </>
       )}
+    </div>
+  );
+}
+
+// Otras cuentas de Google de la misma persona: cada una comparte su calendario
+// con la misma dirección, y acá se anota su mail. Sólo la cuenta dueña.
+function GCalOtrasCuentas({ st, api, btn }) {
+  const [mail, setMail] = useState("");
+  const lista = api.otras();
+  const correo = (st.servidor || {}).correo;
+  const TEXTO = {
+    ok: "Leyendo", "sin-compartir": "Falta compartir su calendario", "solo-disponibilidad": "Compartido sólo como libre/ocupado",
+    "de-otro": "Es de otra persona que usa Jarvis: no se puede leer", error: "No respondió; se reintenta solo",
+  };
+  // Se espera a que la lista suba a la nube, que es de donde la lee el servidor.
+  const probar = (ms) => setTimeout(() => api.leerServidor().catch(() => {}), ms);
+  const sumar = (e) => {
+    e.preventDefault();
+    const m = mail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m)) return;
+    if (lista.indexOf(m) === -1 && m !== st.email) api.setOtras(lista.concat(m));
+    setMail(""); probar(4000);
+  };
+  return (
+    <div className="mt-3 text-[13px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-2">
+      <div className="font-semibold">Otras cuentas de Google</div>
+      {lista.map((m) => {
+        const c = (st.cuentas || []).find((x) => x.mail === m), e = c ? c.estado : "";
+        return (
+          <div key={m} className="flex items-center gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-2">
+            <div className="flex-1 min-w-0">
+              <div className="break-all">{m}</div>
+              <div className={"text-[12px] " + (e === "ok" ? "text-green-700 dark:text-green-400" : "text-amber-700 dark:text-amber-300")}>{TEXTO[e] || "Todavía sin leer"}</div>
+            </div>
+            <button aria-label={"Quitar " + m} onClick={() => { api.setOtras(lista.filter((x) => x !== m)); probar(4000); }}
+              className="w-11 h-11 shrink-0 flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600"><X size={16} /></button>
+          </div>
+        );
+      })}
+      <form onSubmit={sumar} className="flex gap-2 flex-wrap">
+        <input type="email" value={mail} onChange={(e) => setMail(e.target.value)} placeholder="otra.cuenta@gmail.com" aria-label="Mail de la otra cuenta"
+          className="flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent outline-none focus:border-amber-500" />
+        <button type="submit" disabled={!mail.trim()} className={btn}>Agregar</button>
+      </form>
+      <div className="text-neutral-500">Entrá a Google Calendar con esa cuenta y compartí su calendario{correo ? <> con <span className="font-mono text-[12px] break-all select-all">{correo}</span></> : " con la dirección de Jarvis"}, con el permiso “Ver todos los detalles de los eventos”.</div>
     </div>
   );
 }
@@ -14239,6 +14286,7 @@ function GoogleCalendarCard() {
             </button>
           </div>
           <GCalPermanente st={st} api={api} btn={btnSecundario} />
+          {window.JARVIS_PLANTILLA && <GCalOtrasCuentas st={st} api={api} btn={btnSecundario} />}
           {(() => {
             const sy = api.estadoSync ? api.estadoSync() : null;
             if (!sy || (st.permanente && st.servidor.escribe)) return null;
@@ -16647,7 +16695,7 @@ const AYUDA = {
     que: "Tus conexiones y la sincronización entre la compu y el celular.",
     botones: [
       ["Conectar Google Calendar", "le da permiso a Jarvis para LEER tus calendarios de Google (próximos 14 días). Usa la misma cuenta con la que entraste."],
-      ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexión permanente, además se lee solo cada pocos minutos."],
+      ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexión permanente, además se lee solo cada hora."],
       ["Este aparato manda / La nube manda", "reparan la cuenta cuando un aparato muestra datos viejos."],
     ],
     reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "En Google, Jarvis sólo escribe en su propio calendario, “Jarvis”: tus otros calendarios no los toca."],

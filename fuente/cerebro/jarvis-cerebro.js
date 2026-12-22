@@ -14,7 +14,7 @@
 //     sí en vez de duplicarse.
 //   • Los avisos y el resumen de la mañana salen de la MISMA agenda que Mi día
 //     (rutina + objetivos + Google Calendar), no de la foto de la campanita.
-//   • Lee Google Calendar solo (cada 5 minutos) si el calendario está compartido
+//   • Lee Google Calendar solo (cada hora, y al abrir la app) si el calendario está compartido
 //     con la cuenta de servicio, y pasa los eventos y objetivos con hora al
 //     calendario "Jarvis". Ver la sección GOOGLE CALENDAR PERMANENTE.
 //   • De los datos de la agenda sólo escribe martin:gcal (la copia de Google).
@@ -43,7 +43,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f4-2026-12-22";
+const VERSION = "claude-f4b-2026-12-22";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -851,8 +851,8 @@ function pemABytes(pem) {
 // ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 //  NÚCLEO DE JARVIS — GENERADO AUTOMÁTICAMENTE, NO EDITAR A MANO
-//  Origen: dashboard-martin.html (modificado 2026-12-22 14:22)
-//  Generado: 2026-12-22 14:22 por construir_cerebro.mjs
+//  Origen: dashboard-martin.html (modificado 2026-12-22 14:38)
+//  Generado: 2026-12-22 14:38 por construir_cerebro.mjs
 //  Son las MISMAS funciones con las que la app arma Mi día, la Semana y los
 //  objetivos, copiadas tal cual del dashboard. Si cambia el dashboard, se
 //  vuelve a generar; nunca se corrigen acá.
@@ -2084,9 +2084,11 @@ const CLAVES_CUENTA = [
 //  Seguridad: el calendario principal se busca por el mail VERIFICADO del login,
 //  nunca por un dato que la persona pueda escribir. Si no, un usuario podría
 //  poner el mail de otro y leerle la agenda.
+//   · Otras cuentas de Google de la misma persona (martin:gcal_cuentas): sólo la
+//     cuenta dueña puede sumarlas, y nunca el mail de otro usuario de Jarvis.
 // ═══════════════════════════════════════════════════════════════════════════
 const GCAL = "https://www.googleapis.com/calendar/v3/";
-const GCAL_CADA_MS = 5 * 60000;
+const GCAL_CADA_MS = 60 * 60000;   // cada cuánto lee Google solo: 60 = una hora
 const ZONA_AR = "America/Argentina/Buenos_Aires";
 
 async function mailDe(uid, env, estado) {
@@ -2102,6 +2104,24 @@ async function mailDe(uid, env, estado) {
   if (!mail) mail = String(((await llavesDe(uid, await tokenServicio(env))).find((x) => x.mail) || {}).mail || "").toLowerCase();
   if (estado && mail) estado.mail = mail;
   return mail;
+}
+
+// Mails de otras cuentas que se pueden leer. Los que son de otro usuario de
+// Jarvis (tienen su propio documento) quedan afuera.
+async function otrasCuentas(uid, mail, lista, tk, env) {
+  if (mail !== DUENO_MAIL || !Array.isArray(lista)) return { si: [], ajenas: [] };
+  const mails = Array.from(new Set(lista.map((x) => String(x || "").trim().toLowerCase()))).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) && x !== mail).slice(0, 8);
+  if (!mails.length) return { si: [], ajenas: [] };
+  const itk = await tokenServicio(env, "https://www.googleapis.com/auth/identitytoolkit");
+  const r = await fetch("https://identitytoolkit.googleapis.com/v1/projects/" + PROYECTO + "/accounts:lookup", {
+    method: "POST", headers: { Authorization: "Bearer " + itk, "Content-Type": "application/json" }, body: JSON.stringify({ email: mails }),
+  });
+  if (!r.ok) throw new Error("no pude verificar las otras cuentas (" + r.status + ")");
+  const ajenas = [];
+  for (const u of (await r.json()).users || []) {
+    if (u.localId !== uid && await fsFetch("/jarvis/" + u.localId + "?mask.fieldPaths=updatedAt", tk)) ajenas.push(String(u.email).toLowerCase());
+  }
+  return { si: mails.filter((x) => ajenas.indexOf(x) === -1), ajenas };
 }
 
 async function gfetch(tk, ruta, metodo, cuerpo) {
@@ -2136,14 +2156,19 @@ async function sincronizarGoogle(uid, tk, env, op) {
   op = op || {};
   const mail = await mailDe(uid, env, op.estado);
   if (!mail) return { ok: false, motivo: "sin-mail" };
-  const { E, datos } = await estadoDeCuenta(uid, tk, env, op.estado || { mail }, Date.now(), ["martin:gcal_sync", "martin:notif"]);
+  const { E, datos } = await estadoDeCuenta(uid, tk, env, op.estado || { mail }, Date.now(), ["martin:gcal_sync", "martin:notif", "martin:gcal_cuentas"]);
   const g = datos["martin:gcal"] || {}, calJarvis = (datos["martin:gcal_sync"] || {}).calId || null;
   if (g.apagado) return { ok: false, motivo: "apagado" };       // lo desconectó a mano
   const gtk = await tokenServicio(env, "https://www.googleapis.com/auth/calendar");
 
   const previos = Array.isArray(g.calendarios) ? g.calendarios : [];
   const propio = previos.find((c) => String(c.id).toLowerCase() === mail) || {};
+  let otras = { si: [], ajenas: [] }, otrasFallo = "";
+  try { otras = await otrasCuentas(uid, mail, datos["martin:gcal_cuentas"], tk, env); }
+  catch (e) { otrasFallo = String(e.message); }                  // la cuenta principal se lee igual
+  const COLORES = ["#b39ddb", "#f6bf26", "#81c995", "#f28b82", "#ffb74d", "#80cbc4", "#ce93d8", "#a1887f"];
   const cals = [{ id: mail, nombre: propio.nombre || mail, color: propio.color || "#9fe1e7" }].concat(
+    otras.si.map((x, i) => ({ id: x, nombre: x, color: COLORES[i], cuenta: true })),
     // De los demás, sólo los grupales y los públicos (feriados): su id no se adivina.
     previos.filter((c) => /@group(\.v)?\.calendar\.google\.com$/.test(c.id) && c.id !== calJarvis).slice(0, 5));
   const desde = new Date(E.fechasSemana[0] + "T00:00:00-03:00");
@@ -2154,10 +2179,14 @@ async function sincronizarGoogle(uid, tk, env, op) {
   for (let i = 0; i < cals.length; i++) {
     try {
       const j = await gfetch(gtk, "calendars/" + encodeURIComponent(cals[i].id) + "/events?" + rango);
-      if (i === 0 && j.accessRole === "freeBusyReader") return { ok: false, motivo: "solo-disponibilidad" };
+      if (j.accessRole === "freeBusyReader") {
+        if (i === 0) return { ok: false, motivo: "solo-disponibilidad" };
+        cals[i].estado = "solo-disponibilidad"; continue;
+      }
       eventos = eventos.concat((j.items || []).map((ev) => normalizarGcal(ev, cals[i])).filter(Boolean));
       cals[i].leido = true;
     } catch (e) {
+      if (i > 0) cals[i].estado = e.status === 404 || e.status === 403 ? "sin-compartir" : "error";
       if (i > 0) continue;                                       // un calendario secundario no tira abajo todo
       if (e.status === 404 || e.status === 403) {
         return { ok: false, motivo: /SERVICE_DISABLED|accessNotConfigured|has not been used/i.test(e.message) ? "api-apagada" : "sin-compartir" };
@@ -2165,6 +2194,13 @@ async function sincronizarGoogle(uid, tk, env, op) {
       throw e;                                                   // Google caído: se conserva la copia anterior
     }
   }
+  // La misma reunión puede estar en dos cuentas: se muestra una sola vez.
+  const vistos = new Set();
+  eventos = eventos.filter((e) => {
+    const k = [e.id.split("|")[1], e.fecha, e.hora].join("|");
+    if (vistos.has(k)) return false;
+    vistos.add(k); return true;
+  });
   eventos.sort((a, b) => (a.fecha + (a.hora || "00:00")).localeCompare(b.fecha + (b.hora || "00:00")));
   eventos = eventos.slice(0, 300);
 
@@ -2177,10 +2213,14 @@ async function sincronizarGoogle(uid, tk, env, op) {
 
   const nuevo = Object.assign({}, g, { conectado: true, servidor: true, servidorEscribe: !!escribe, email: mail,
     ultima: new Date().toISOString(), eventos, calendarios: cals.filter((c) => c.leido).map((c) => ({ id: c.id, nombre: c.nombre, color: c.color })) });
+  nuevo.cuentas = cals.filter((c) => c.cuenta).map((c) => ({ mail: c.id, estado: c.leido ? "ok" : (c.estado || "error") }))
+    .concat(otras.ajenas.map((x) => ({ mail: x, estado: "de-otro" })));
+  if (otrasFallo) nuevo.cuentas = g.cuentas || [];
   // Se guarda si cambió algo, o cada 20 minutos para que se vea que está al día.
-  const igual = g.servidor && !!g.servidorEscribe === !!escribe && JSON.stringify(g.eventos || []) === JSON.stringify(eventos);
+  const igual = g.servidor && !!g.servidorEscribe === !!escribe && JSON.stringify(g.eventos || []) === JSON.stringify(eventos) &&
+    JSON.stringify(g.cuentas || []) === JSON.stringify(nuevo.cuentas);
   if (!igual || op.guardarSiempre || Date.now() - Date.parse(g.ultima || 0) > 20 * 60000) await guardarGcal(uid, tk, nuevo);
-  return { ok: true, escribe, cambios, eventos: eventos.length, ultima: nuevo.ultima };
+  return { ok: true, escribe, cambios, cuentas: nuevo.cuentas, eventos: eventos.length, ultima: nuevo.ultima };
 }
 
 // Sólo toca martin:gcal; no pisa ningún otro dato aunque otro aparato escriba a la vez.

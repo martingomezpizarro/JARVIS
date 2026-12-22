@@ -1655,7 +1655,7 @@
         var d = leer();
         return {
           conectado: !!d.conectado, email: d.email || "", ultima: d.ultima || null,
-          eventos: d.eventos || [], calendarios: d.calendarios || [],
+          cuentas: d.cuentas || [], eventos: d.eventos || [], calendarios: d.calendarios || [],
           tokenVivo: !!tokenVigente(), error: errorUlt, ocupado: ocupado,
           permanente: !!d.servidor,
           // Si el servidor leyó DESPUÉS de la última respuesta que vio esta
@@ -2018,6 +2018,8 @@
         sincronizarAvisos: sincronizarAvisos, programarSync: programarSync, estadoSync: estadoSync,
         conectar: conectar, actualizar: actualizar, refrescar: refrescar, desconectar: desconectar,
         leerServidor: leerServidor, releer: avisar,
+        otras: function () { try { return JSON.parse(localStorage.getItem("martin:gcal_cuentas") || "[]") || []; } catch (_) { return []; } },
+        setOtras: function (l) { if (window.storage && window.storage.set) window.storage.set("martin:gcal_cuentas", JSON.stringify(l)); avisar(); },
         estado: estado, eventosDe: eventosDe, tokenVivo: function () { return !!tokenVigente(); },
         onCambio: function (cb) {
           oyentes.push(cb); cb(estado());
@@ -11390,10 +11392,57 @@ function GCalPermanente({ st, api, btn }) {
   const caja = "mt-3 text-[13px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-2";
   const listo = st.permanente && !sv.motivo;
   if (listo && sv.escribe !== false) {
-    return /* @__PURE__ */ React.createElement("div", { className: caja }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Conexi\xF3n permanente activa"), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Jarvis lee tu Google Calendar solo cada pocos minutos, aunque la app est\xE9 cerrada.", sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario \u201CJarvis\u201D." : ""));
+    return /* @__PURE__ */ React.createElement("div", { className: caja }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Conexi\xF3n permanente activa"), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Jarvis lee tu Google Calendar solo cada hora, y al momento cuando abr\xEDs la app.", sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario \u201CJarvis\u201D." : ""));
   }
   return /* @__PURE__ */ React.createElement("div", { className: caja }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, listo ? "Falta un paso: que tus eventos lleguen a Google" : "Dejar la conexi\xF3n permanente"), !sv.correo ? /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, st.ocupado ? "Consultando al servidor\u2026" : "El servidor de Jarvis todav\xEDa no tiene esta funci\xF3n: falta pegar la versi\xF3n nueva en Cloudflare.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "En la compu, abr\xED Google Calendar \u203A Configuraci\xF3n \u203A ", listo ? "calendario \u201CJarvis\u201D" : "tu calendario", " \u203A \u201CCompartir con determinadas personas\u201D, y agreg\xE1 esta direcci\xF3n con el permiso \u201C", listo ? "Hacer cambios en los eventos" : "Ver todos los detalles de los eventos", "\u201D:"), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-[12px] break-all select-all" }, sv.correo), /* @__PURE__ */ React.createElement("div", { className: "flex gap-2 flex-wrap" }, /* @__PURE__ */ React.createElement("button", { onClick: copiar, className: btn }, copiado ? "Copiada" : "Copiar direcci\xF3n"), /* @__PURE__ */ React.createElement("button", { onClick: () => api.leerServidor().catch(() => {
   }), disabled: st.ocupado, className: btn }, "Ya lo compart\xED, probar")), sv.motivo === "solo-disponibilidad" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "Est\xE1 compartido, pero s\xF3lo como \u201Clibre/ocupado\u201D: cambi\xE1 el permiso a \u201CVer todos los detalles\u201D.")));
+}
+function GCalOtrasCuentas({ st, api, btn }) {
+  const [mail, setMail] = useState("");
+  const lista = api.otras();
+  const correo = (st.servidor || {}).correo;
+  const TEXTO = {
+    ok: "Leyendo",
+    "sin-compartir": "Falta compartir su calendario",
+    "solo-disponibilidad": "Compartido s\xF3lo como libre/ocupado",
+    "de-otro": "Es de otra persona que usa Jarvis: no se puede leer",
+    error: "No respondi\xF3; se reintenta solo"
+  };
+  const probar = (ms) => setTimeout(() => api.leerServidor().catch(() => {
+  }), ms);
+  const sumar = (e) => {
+    e.preventDefault();
+    const m = mail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m)) return;
+    if (lista.indexOf(m) === -1 && m !== st.email) api.setOtras(lista.concat(m));
+    setMail("");
+    probar(4e3);
+  };
+  return /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[13px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-2" }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Otras cuentas de Google"), lista.map((m) => {
+    const c = (st.cuentas || []).find((x) => x.mail === m), e = c ? c.estado : "";
+    return /* @__PURE__ */ React.createElement("div", { key: m, className: "flex items-center gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 min-w-0" }, /* @__PURE__ */ React.createElement("div", { className: "break-all" }, m), /* @__PURE__ */ React.createElement("div", { className: "text-[12px] " + (e === "ok" ? "text-green-700 dark:text-green-400" : "text-amber-700 dark:text-amber-300") }, TEXTO[e] || "Todav\xEDa sin leer")), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        "aria-label": "Quitar " + m,
+        onClick: () => {
+          api.setOtras(lista.filter((x) => x !== m));
+          probar(4e3);
+        },
+        className: "w-11 h-11 shrink-0 flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-600"
+      },
+      /* @__PURE__ */ React.createElement(X, { size: 16 })
+    ));
+  }), /* @__PURE__ */ React.createElement("form", { onSubmit: sumar, className: "flex gap-2 flex-wrap" }, /* @__PURE__ */ React.createElement(
+    "input",
+    {
+      type: "email",
+      value: mail,
+      onChange: (e) => setMail(e.target.value),
+      placeholder: "otra.cuenta@gmail.com",
+      "aria-label": "Mail de la otra cuenta",
+      className: "flex-1 min-w-[180px] min-h-[44px] px-3 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent outline-none focus:border-amber-500"
+    }
+  ), /* @__PURE__ */ React.createElement("button", { type: "submit", disabled: !mail.trim(), className: btn }, "Agregar")), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Entr\xE1 a Google Calendar con esa cuenta y compart\xED su calendario", correo ? /* @__PURE__ */ React.createElement(React.Fragment, null, " con ", /* @__PURE__ */ React.createElement("span", { className: "font-mono text-[12px] break-all select-all" }, correo)) : " con la direcci\xF3n de Jarvis", ", con el permiso \u201CVer todos los detalles de los eventos\u201D."));
 }
 function GoogleCalendarCard() {
   const api = window.JarvisGCal;
@@ -11441,7 +11490,7 @@ function GoogleCalendarCard() {
     },
     /* @__PURE__ */ React.createElement(X, { size: 14 }),
     " Desconectar"
-  )), /* @__PURE__ */ React.createElement(GCalPermanente, { st, api, btn: btnSecundario }), (() => {
+  )), /* @__PURE__ */ React.createElement(GCalPermanente, { st, api, btn: btnSecundario }), window.JARVIS_PLANTILLA && /* @__PURE__ */ React.createElement(GCalOtrasCuentas, { st, api, btn: btnSecundario }), (() => {
     const sy = api.estadoSync ? api.estadoSync() : null;
     if (!sy || st.permanente && st.servidor.escribe) return null;
     const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
@@ -13973,7 +14022,7 @@ const AYUDA = {
     que: "Tus conexiones y la sincronizaci\xF3n entre la compu y el celular.",
     botones: [
       ["Conectar Google Calendar", "le da permiso a Jarvis para LEER tus calendarios de Google (pr\xF3ximos 14 d\xEDas). Usa la misma cuenta con la que entraste."],
-      ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexi\xF3n permanente, adem\xE1s se lee solo cada pocos minutos."],
+      ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexi\xF3n permanente, adem\xE1s se lee solo cada hora."],
       ["Este aparato manda / La nube manda", "reparan la cuenta cuando un aparato muestra datos viejos."]
     ],
     reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "En Google, Jarvis s\xF3lo escribe en su propio calendario, \u201CJarvis\u201D: tus otros calendarios no los toca."]
