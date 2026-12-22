@@ -1,0 +1,4 @@
+node_modules/
+package-lock.json
+nucleo.generado.js
+_app.js*

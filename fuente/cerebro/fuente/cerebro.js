@@ -12,8 +12,13 @@
 //     30 minutos tarde, mismos textos y la misma etiqueta (tag), así que si la
 //     app además está abierta, el aviso de la app y el push se REEMPLAZAN entre
 //     sí en vez de duplicarse.
-//   • NO modifica nada de la agenda. Lo único que escribe es su propia libreta
-//     jarvis/{uid}/cerebro/estado (qué avisos ya mandó) y borra las
+//   • Los avisos y el resumen de la mañana salen de la MISMA agenda que Mi día
+//     (rutina + objetivos + Google Calendar), no de la foto de la campanita.
+//   • Lee Google Calendar solo (cada 5 minutos) si el calendario está compartido
+//     con la cuenta de servicio, y pasa los eventos y objetivos con hora al
+//     calendario "Jarvis". Ver la sección GOOGLE CALENDAR PERMANENTE.
+//   • De los datos de la agenda sólo escribe martin:gcal (la copia de Google).
+//     Además lleva su libreta jarvis/{uid}/cerebro/estado y borra las
 //     suscripciones vencidas en jarvis/{uid}/aparatos.
 //
 //  Rutas:
@@ -38,7 +43,7 @@ const PROYECTO = "jarvis-6f7a8";
 const ZONA_DEF = "America/Argentina/Buenos_Aires";
 const VENTANA_TARDE = 30;          // igual que la app: más de 30 min tarde ya no sirve
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROYECTO + "/databases/(default)/documents";
-const VERSION = "claude-f3e-2026-12-21";
+const VERSION = "claude-f4-2026-12-22";
 
 // ─── Entrada ───────────────────────────────────────────────────────────────
 export default {
@@ -54,9 +59,10 @@ export default {
       if (url.pathname === "/llave/revocar" && req.method === "POST") return json(await revocarLlave(req, env));
       if (url.pathname === "/salud") return json(await salud(env));
       if (url.pathname === "/probar" && req.method === "POST") return json(await probar(req, env));
+      if (url.pathname === "/gcal/leer" && req.method === "POST") return json(await gcalLeer(req, env));
       if (url.pathname === "/voz" && req.method === "POST") return json(await voz(req, env));
       if (url.pathname === "/" || url.pathname === "") {
-        return json({ jarvis: "cerebro", version: VERSION, rutas: ["/salud", "POST /probar", "POST /voz", "POST /mcp/<llave>", "GET /llaves", "POST /llave", "POST /llave/revocar"] });
+        return json({ jarvis: "cerebro", version: VERSION, rutas: ["/salud", "POST /probar", "POST /voz", "POST /gcal/leer", "POST /mcp/<llave>", "GET /llaves", "POST /llave", "POST /llave/revocar"] });
       }
       return json({ error: "ruta desconocida" }, 404);
     } catch (e) {
@@ -89,30 +95,35 @@ async function revisar(env, opciones) {
   const tk = await tokenServicio(env);
   const aparatos = await todosLosAparatos(tk);            // { uid: [ {id, sub, zona} ] }
   const resumen = { cuentas: 0, enviados: 0, vencidos: 0, errores: 0 };
+  const presupuesto = { google: 1 };                      // una cuenta por vuelta: Cloudflare limita los pedidos
 
   for (const uid of Object.keys(aparatos)) {
     resumen.cuentas++;
     const lista = aparatos[uid];
     const zona = (lista.find((a) => a.zona) || {}).zona || ZONA_DEF;
-    const datos = await leerDatos(uid, tk, ["martin:notif", "martin:eventos", "martin:jarvis_resumen"]);
-    const cfg = datos["martin:notif"] || {};
     const t = ahoraEn(zona, ahoraMs);
-    let tocan = avisosQueTocan(cfg, t);
-    // Sólo si hay algo por mandar se leen los objetivos, para no avisar de lo
-    // archivado, cumplido o borrado (la marca es una foto y no se entera).
-    if (tocan.length) {
-      try { tocan = await soloVivos(uid, tk, cfg, tocan, ahoraMs); }
-      catch (e) { console.log("[cerebro] no pude verificar los avisos, van todos:", e && e.message); }
-    }
-    const pend = tocan.concat(resumenesQueTocan(datos, t));
+    const estado = await leerEstado(uid, tk);
+    // Un problema con Google (o con una cuenta) no puede frenar los avisos.
+    try {
+      if (ahoraMs - (estado.gcalT || 0) >= GCAL_CADA_MS && presupuesto.google > 0) {
+        presupuesto.google--;
+        estado.gcalT = ahoraMs;
+        await sincronizarGoogle(uid, tk, env, { estado, maxEscrituras: 10, conPush: true });
+        await guardarEstado(uid, { gcalT: ahoraMs, mail: estado.mail || "" }, tk);
+      }
+    } catch (e) { console.log("[cerebro] Google Calendar:", e && e.message); }
+
+    const plan = await planDelDia(uid, tk, env, estado, t, ahoraMs);
+    const tocan = avisosQueTocan({ marcas: plan.marcas, anticipacion: plan.anticipacion }, t);
+    const pend = tocan.concat(await resumenesQueTocan(plan.cfgResumen, t, () => diaDe(uid, tk, env, estado, ahoraMs)));
     if (!pend.length) continue;
 
-    const estado = await leerEstado(uid, tk);
     const enviados = estado.enviados || {};
     const nuevos = pend.filter((p) => !enviados[p.id]);
     if (!nuevos.length) continue;
 
     for (const p of nuevos) {
+      if (p.armar) Object.assign(p, await p.armar());        // resúmenes: se arman recién al mandarlos
       for (const ap of lista) {
         if (ap.muerta) continue;
         const r = await enviarPush(ap.sub, { titulo: p.titulo, cuerpo: p.cuerpo, tag: p.tag, url: "./index.html" }, env, { ttl: 1800 });
@@ -137,20 +148,45 @@ async function revisar(env, opciones) {
   return resumen;
 }
 
-// Deja sólo los avisos que todavía tienen algo vivo detrás. La regla es
-// marcaViva(), la MISMA función del dashboard (viene en el núcleo generado).
-async function soloVivos(uid, tk, cfg, tocan, ahoraMs) {
-  let datos = await leerDatos(uid, tk, CLAVES_CUENTA.concat(["martin:corte_objetivos"]));
-  // esDueno: true sólo agrega los objetivos de plantilla a la lista donde buscar.
-  const corte = corteSemanalPendiente(datos, true);
-  if (corte) datos = corte.datos;
-  const E = armarEstado(datos, { esDueno: true, ahora: ahoraArgentina(ahoraMs) });
-  const ctx = { objetivos: E.objetivos, recurrentes: E.recurrentes, hoy: E.N.fechaISOde(E.ahora) };
+// La cuenta entera, armada como la app (con el corte del domingo si está pendiente).
+async function estadoDeCuenta(uid, tk, env, estado, ahoraMs, extra) {
+  const datos = await leerDatos(uid, tk, CLAVES_CUENTA.concat(["martin:corte_objetivos"], extra || []));
+  const esDueno = (await mailDe(uid, env, estado)) === DUENO_MAIL;
+  const corte = corteSemanalPendiente(datos, esDueno);
+  const d = corte ? corte.datos : datos;
+  return { E: armarEstado(d, { esDueno, ahora: ahoraArgentina(ahoraMs) }), datos: d };
+}
+
+// Las campanitas de HOY, puestas al día con Mi día: sin las de lo archivado,
+// cumplido, borrado o tapado por otra cosa, y con el nombre y la hora de hoy.
+// Rehacerlo exige leer toda la cuenta, así que se guarda en la libreta y sólo
+// se rehace si la cuenta cambió (updateTime), cambió la hora o el día.
+async function planDelDia(uid, tk, env, estado, t, ahoraMs) {
+  const d = await fsFetch("/jarvis/" + uid + "?mask.fieldPaths=updatedAt", tk);
+  const sello = [VERSION, d ? d.updateTime : "", t.fecha, Math.floor(t.min / 60)].join("|");
+  if (estado.plan) { try { const p = JSON.parse(estado.plan); if (p.sello === sello) return p; } catch (_) {} }
+  const { E, datos } = await estadoDeCuenta(uid, tk, env, estado, ahoraMs, ["martin:notif", "martin:jarvis_resumen"]);
+  const plan = armarPlan(E, datos, t);
+  plan.sello = sello;
+  await guardarEstado(uid, { plan: JSON.stringify(plan) }, tk);
+  return plan;
+}
+function armarPlan(E, datos, t) {
+  const cfg = datos["martin:notif"] || {}, marcas = {};
+  const ctx = { objetivos: E.objetivos, recurrentes: E.recurrentes, hoy: t.fecha, semKey: E.semKey };
   const recsHechas = new Set(E.objetivosVista.filter((o) => o.esRecurrente && o.completado).map((o) => "obj::" + o.id));
-  return tocan.filter((p) => {
-    const clave = p.id.slice(0, p.id.lastIndexOf("|"));
-    return !recsHechas.has(clave) && E.N.marcaViva(clave, (cfg.marcas || {})[clave] || {}, ctx);
+  const agenda = E.dia(t.fecha).agenda;
+  Object.keys(cfg.marcas || {}).forEach((k) => {
+    const m = cfg.marcas[k];
+    if (!m || recsHechas.has(k) || !E.N.marcaViva(k, m, ctx)) return;
+    const viva = E.N.marcaAlDia(k, m, agenda, t.dia);
+    if (viva && momentoDe(viva, t, 0) != null) marcas[k] = viva;      // sólo las de hoy
   });
+  return { marcas, anticipacion: cfg.anticipacion == null ? 10 : +cfg.anticipacion, cfgResumen: datos["martin:jarvis_resumen"] || {} };
+}
+async function diaDe(uid, tk, env, estado, ahoraMs) {
+  const { E, datos } = await estadoDeCuenta(uid, tk, env, estado, ahoraMs);
+  return (fecha) => itemsDe(E, datos, fecha);
 }
 
 // ─── La regla de los avisos: copia fiel de momentoDe()/tick() de la app ────
@@ -205,39 +241,33 @@ function avisosQueTocan(cfg, t) {
 
 
 // ─── Fase 4: la agenda de un día y los resúmenes ──────────────────────────
-// Fuentes: los EVENTOS (martin:eventos) y todo lo marcado con 🔔 (martin:notif:
-// rutina, objetivos, recurrentes). Lo que no tiene campanita no lo ve el
-// cerebro: la rutina completa la arma la app, no el servidor.
+// Fuente única: la agenda de Mi día (E.dia), con sus tres partes: la rutina de
+// base, los objetivos semanales encima y Google Calendar. Antes salía de las
+// campanitas y decía otra cosa que la app.
 const RESUMEN_DEF = { activo: true, manana: "07:30", noche: "21:30" };
 
-function agendaDe(datos, fecha) {
-  const ds = diaSemana(fecha), diaKey = DIAS_EN[ds], diaMes = +fecha.slice(8);
-  const items = [];
-  (Array.isArray(datos["martin:eventos"]) ? datos["martin:eventos"] : []).forEach((e) => {
-    if (e && e.fecha === fecha && !e.hecho && e.titulo) items.push({ titulo: e.titulo, hora: e.hora || null, dur: +e.duracion || 30, origen: "evento" });
+function itemsDe(E, datos, fecha) {
+  const D = E.dia(fecha), hechos = datos["martin:bloques_hechos"] || {};
+  const sem = E.N.weekKeyOf(E.N.fechaDeISO(fecha));
+  const items = D.gcalTodoElDia.map((e) => ({ titulo: e.titulo, hora: null, tipo: "gcal", hecho: false }));
+  D.agenda.forEach((b) => {
+    const ev = b.tipo === "evento" && E.eventos.find((e) => e.id === b.eventoId);
+    items.push({ titulo: b.titulo, hora: b.hora, tipo: b.tipo, hecho: !!(hechos[sem + "::" + D.dia + "::" + b.id] || (ev && ev.hecho)) });
   });
-  const marcas = (datos["martin:notif"] && datos["martin:notif"].marcas) || {};
-  Object.keys(marcas).forEach((k) => {
-    const m = marcas[k];
-    if (!m || m.prueba || /^evt::/.test(k)) return;              // los eventos ya están arriba
-    const toca = m.diaMes ? +m.diaMes === diaMes : m.fecha ? m.fecha === fecha : m.dia === diaKey;
-    if (toca && m.titulo) items.push({ titulo: m.titulo, hora: m.hora || null, dur: +m.duracion || 30, origen: "rutina" });
-  });
-  // Sin repetidos (mismo título y hora) y ordenado: primero lo que tiene hora.
-  const vistos = {};
-  return items.filter((x) => { const c = x.titulo + "|" + x.hora; if (vistos[c]) return false; vistos[c] = 1; return true; })
-    .sort((a, b) => (a.hora ? aMin(a.hora) : 9999) - (b.hora ? aMin(b.hora) : 9999));
+  D.sinHora.forEach((o) => items.push({ titulo: o.tarea || o.subseccion || o.seccion, hora: null, tipo: "objetivo", hecho: !!o.completado }));
+  return { items, choques: D.choques.filter(E.N.cruceReal) };
 }
 
-function choquesDe(items) {
-  const conHora = items.filter((x) => x.hora);
-  const out = [];
-  for (let i = 0; i < conHora.length; i++) for (let j = i + 1; j < conHora.length; j++) {
-    const a = conHora[i], b = conHora[j];
-    const a0 = aMin(a.hora), b0 = aMin(b.hora);
-    if (a0 < b0 + b.dur && b0 < a0 + a.dur) out.push([a, b]);
+// Un renglón por actividad, en el orden del día. Lo que no entra se cuenta.
+function listaDelDia(items) {
+  const L = []; let largo = 0;
+  for (const x of items) {
+    const r = (x.hora ? x.hora + " " : "• ") + (x.titulo.length > 60 ? x.titulo.slice(0, 58) + "…" : x.titulo);
+    if (L.length >= 18 || largo + r.length > 900) break;
+    L.push(r); largo += r.length;
   }
-  return out;
+  if (L.length < items.length) L.push("y " + (items.length - L.length) + " más");
+  return L.join("\n");
 }
 
 function listaCorta(items, max) {
@@ -248,47 +278,44 @@ function listaCorta(items, max) {
 
 function textoChoques(ch) {
   if (!ch.length) return "";
-  const [a, b] = ch[0];
-  return " ⚠️ Se pisan " + a.titulo + " (" + a.hora + ") y " + b.titulo + " (" + b.hora + ")" + (ch.length > 1 ? " y " + (ch.length - 1) + " cruce" + (ch.length > 2 ? "s" : "") + " más" : "") + ".";
+  const { a, b } = ch[0];
+  return "\n⚠️ Se pisan " + a.titulo + " (" + a.hora + ") y " + b.titulo + " (" + b.hora + ")" + (ch.length > 1 ? " y " + (ch.length - 1) + " cruce" + (ch.length > 2 ? "s" : "") + " más" : "") + ".";
 }
 
-function resumenesQueTocan(datos, t) {
-  const cfg = Object.assign({}, RESUMEN_DEF, datos["martin:jarvis_resumen"] || {});
+// `cargar` arma la cuenta entera: sólo se llama si toca mandar un resumen.
+async function resumenesQueTocan(cfgCuenta, t, cargar) {
+  const cfg = Object.assign({}, RESUMEN_DEF, cfgCuenta || {});
   if (cfg.activo === false) return [];
   const out = [];
-  [["manana", cfg.manana], ["noche", cfg.noche]].forEach(([tipo, hora]) => {
-    if (!hora) return;
+  for (const [tipo, hora] of [["manana", cfg.manana], ["noche", cfg.noche]]) {
+    if (!hora) continue;
     const atraso = t.min - aMin(hora);
-    if (atraso < 0 || atraso > VENTANA_TARDE) return;
+    if (atraso < 0 || atraso > VENTANA_TARDE) continue;
     const id = "resumen-" + tipo + "|" + t.fecha;
-    if (tipo === "manana") {
-      const hoy = agendaDe(datos, t.fecha);
-      out.push({
-        id, tag: "jarvis-" + id, titulo: "Buen día, Señor ☀️",
-        cuerpo: (hoy.length ? "Hoy: " + listaCorta(hoy) + "." : "Hoy no tiene nada agendado.") + textoChoques(choquesDe(hoy)),
-      });
-    } else {
-      const hoy = agendaDe(datos, t.fecha).filter((x) => x.origen === "evento");
-      const man = agendaDe(datos, fechaMas(t.fecha, 1));
-      out.push({
-        id, tag: "jarvis-" + id, titulo: "Repaso de la noche 🌙",
-        cuerpo: (hoy.length ? "Quedó sin tachar: " + listaCorta(hoy, 3) + ". " : "Hoy no quedó nada pendiente. ") +
-          (man.length ? "Mañana: " + listaCorta(man) + "." : "Mañana tiene el día libre.") + textoChoques(choquesDe(man)),
-      });
-    }
-  });
+    out.push({ id, tag: "jarvis-" + id, armar: async () => {
+      const dia = await cargar(), hoy = dia(t.fecha);
+      if (tipo === "manana") {
+        return { titulo: "Buen día, Señor ☀️",
+          cuerpo: (hoy.items.length ? listaDelDia(hoy.items) : "Hoy no tiene nada agendado.") + textoChoques(hoy.choques) };
+      }
+      const falta = hoy.items.filter((x) => !x.hecho && (x.tipo === "evento" || x.tipo === "objetivo"));
+      const man = dia(fechaMas(t.fecha, 1));
+      return { titulo: "Repaso de la noche 🌙",
+        cuerpo: (falta.length ? "Quedó sin tachar: " + listaCorta(falta, 3) + "." : "Hoy no quedó nada pendiente.") +
+          (man.items.length ? "\nMañana:\n" + listaDelDia(man.items) : "\nMañana tiene el día libre.") + textoChoques(man.choques) };
+    } });
+  }
   return out;
 }
 
 // Respuesta hablada a "¿qué tengo hoy / mañana / el jueves?"
-function respuestaAgenda(items, cuando) {
+function respuestaAgenda(items, cuando, ch) {
   const Cuando = cuando.charAt(0).toUpperCase() + cuando.slice(1);
   if (!items.length) return Cuando + " tiene el día libre, Señor.";
   const partes = items.slice(0, 6).map((x) => (x.hora ? "a las " + x.hora + ", " : "") + x.titulo);
   let txt = Cuando + " tiene " + (items.length === 1 ? "una cosa" : items.length + " cosas") + ", Señor: " + partes.join("; ") +
     (items.length > 6 ? "; y " + (items.length - 6) + " más" : "") + ".";
-  const ch = choquesDe(items);
-  if (ch.length) txt += " Ojo: " + ch[0][0].titulo + " y " + ch[0][1].titulo + " se pisan.";
+  if (ch && ch.length) txt += " Ojo: " + ch[0].a.titulo + " y " + ch[0].b.titulo + " se pisan.";
   return txt;
 }
 
@@ -390,8 +417,9 @@ async function voz(req, env) {
   if (p.tipo === "consulta") {
     let respuesta = p.respuesta;
     try {
-      const datos = await leerDatos(u.uid, u.idToken, ["martin:notif", "martin:eventos"]);
-      respuesta = respuestaAgenda(agendaDe(datos, p.fecha), p.cuando);
+      const { E, datos } = await estadoDeCuenta(u.uid, u.idToken, env, { mail: mailDelToken(u.idToken) }, Date.now());
+      const D = itemsDe(E, datos, p.fecha);
+      respuesta = respuestaAgenda(D.items, p.cuando, D.choques);
     } catch (_) { respuesta = "No pude leer su agenda en este momento, Señor."; }
     return { ok: true, texto: dicho, propuesta: { tipo: "consulta", fecha: p.fecha }, respuesta, guardado: false };
   }
@@ -603,13 +631,16 @@ function interpretar(textoOriginal, t, sinApp) {
 }
 
 // ─── Firestore (REST) ──────────────────────────────────────────────────────
-let _tok = null;
-async function tokenServicio(env) {
+const ALCANCE_FS = "https://www.googleapis.com/auth/datastore";
+const _toks = {};
+async function tokenServicio(env, alcance) {
+  alcance = alcance || ALCANCE_FS;
+  const _tok = _toks[alcance];
   if (_tok && _tok.exp > Date.now() + 60000) return _tok.t;
   const sa = JSON.parse(env.FIREBASE_SA);
   const ahora = Math.floor(Date.now() / 1000);
   const sinFirma = b64urlTxt(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64urlTxt(JSON.stringify({
-    iss: sa.client_email, scope: "https://www.googleapis.com/auth/datastore",
+    iss: sa.client_email, scope: alcance,
     aud: "https://oauth2.googleapis.com/token", iat: ahora, exp: ahora + 3600,
   }));
   const llave = await crypto.subtle.importKey("pkcs8", pemABytes(sa.private_key),
@@ -624,8 +655,8 @@ async function tokenServicio(env) {
   let j = {};
   try { j = JSON.parse(crudo); } catch (_) { throw new Error("Google respondió algo raro (" + r.status + "): " + crudo.slice(0, 120)); }
   if (!j.access_token) throw new Error("Google no dio acceso: " + (j.error_description || j.error || r.status));
-  _tok = { t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
-  return _tok.t;
+  _toks[alcance] = { t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return j.access_token;
 }
 
 async function fsFetch(ruta, tk, init) {
@@ -657,16 +688,6 @@ async function todosLosAparatos(tk) {
     (out[ap.uid] = out[ap.uid] || []).push(ap);
   });
   return out;
-}
-
-async function leerMarcas(uid, tk) {
-  const mask = encodeURIComponent("datos.`martin:notif`");
-  const d = await fsFetch("/jarvis/" + uid + "?mask.fieldPaths=" + mask, tk);
-  if (!d || !d.fields) return null;
-  const datos = desdeFS({ mapValue: { fields: d.fields } }).datos || {};
-  const e = datos["martin:notif"];
-  if (!e || e.borrado || typeof e.v !== "string") return null;
-  try { return JSON.parse(e.v); } catch (_) { return null; }
 }
 
 async function leerEstado(uid, tk) {
@@ -954,6 +975,198 @@ const CLAVES_CUENTA = [
   "martin:objetivos_ocultos", "martin:bloques_hechos", "martin:gcal",
 ];
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  GOOGLE CALENDAR PERMANENTE (2026-12-22)
+// ───────────────────────────────────────────────────────────────────────────
+//  El permiso que da el navegador dura una hora y no se renueva solo. Acá se usa
+//  la cuenta de servicio que el cerebro ya tiene (FIREBASE_SA): la persona le
+//  COMPARTE su calendario una vez y desde ahí se lee siempre, con todo cerrado.
+//   · Leer: el calendario principal ("Ver todos los detalles") → martin:gcal,
+//     el mismo formato que escribe la app. Mi día y Semana no se enteran.
+//   · Escribir: sólo en el calendario "Jarvis" ("Hacer cambios en los eventos"):
+//     los eventos y los objetivos con día y hora. La rutina NO va (decisión de
+//     Martín, 2026-11-16).
+//  Seguridad: el calendario principal se busca por el mail VERIFICADO del login,
+//  nunca por un dato que la persona pueda escribir. Si no, un usuario podría
+//  poner el mail de otro y leerle la agenda.
+// ═══════════════════════════════════════════════════════════════════════════
+const GCAL = "https://www.googleapis.com/calendar/v3/";
+const GCAL_CADA_MS = 5 * 60000;
+const ZONA_AR = "America/Argentina/Buenos_Aires";
+
+async function mailDe(uid, env, estado) {
+  if (estado && estado.mail) return estado.mail;
+  const tk = await tokenServicio(env, "https://www.googleapis.com/auth/identitytoolkit");
+  const r = await fetch("https://identitytoolkit.googleapis.com/v1/projects/" + PROYECTO + "/accounts:lookup", {
+    method: "POST", headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" }, body: JSON.stringify({ localId: [uid] }),
+  });
+  const u = r.ok ? (((await r.json()).users || [])[0] || {}) : {};
+  let mail = u.email && u.emailVerified ? String(u.email).toLowerCase() : "";
+  // Si la cuenta de servicio no puede consultar logins: el mail de una llave del
+  // conector, que se guardó con el login ya validado.
+  if (!mail) mail = String(((await llavesDe(uid, await tokenServicio(env))).find((x) => x.mail) || {}).mail || "").toLowerCase();
+  if (estado && mail) estado.mail = mail;
+  return mail;
+}
+
+async function gfetch(tk, ruta, metodo, cuerpo) {
+  const r = await fetch(GCAL + ruta, { method: metodo || "GET",
+    headers: { Authorization: "Bearer " + tk, "Content-Type": "application/json" }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+  if (r.ok) return r.status === 204 ? {} : r.json();
+  const e = new Error("Google Calendar " + r.status + ": " + (await r.text()).slice(0, 160)); e.status = r.status; throw e;
+}
+
+// Igual que normalizar() de la app. Google devuelve las horas ya en hora de
+// Argentina (parámetro timeZone), así que se leen directo del texto.
+function normalizarGcal(ev, cal) {
+  if (!ev || ev.status === "cancelled" || !ev.start) return null;
+  const priv = (ev.extendedProperties && ev.extendedProperties.private) || {};
+  if (Object.keys(priv).some((k) => /^jarvis/i.test(k))) return null;
+  if ((ev.attendees || []).some((a) => a.self && a.responseStatus === "declined")) return null;
+  const todo = !!ev.start.date, ini = todo ? ev.start.date : ev.start.dateTime;
+  if (!ini) return null;
+  const fin = ev.end && (ev.end.dateTime || ev.end.date);
+  return {
+    id: cal.id + "|" + ev.id, titulo: ev.summary || "(sin título)",
+    fecha: ini.slice(0, 10), hora: todo ? null : ini.slice(11, 16),
+    duracion: todo || !fin ? null : Math.max(5, Math.round((Date.parse(fin) - Date.parse(ini)) / 60000)),
+    todoElDia: todo, libre: ev.transparency === "transparent",
+    fechaFin: todo ? ((ev.end && ev.end.date) || null) : null,
+    calendario: cal.nombre || "", color: cal.color || null, lugar: ev.location || "", link: ev.htmlLink || "",
+  };
+}
+
+// op: { estado, maxEscrituras, conPush }. Devuelve { ok, motivo, escribe, cambios }.
+async function sincronizarGoogle(uid, tk, env, op) {
+  op = op || {};
+  const mail = await mailDe(uid, env, op.estado);
+  if (!mail) return { ok: false, motivo: "sin-mail" };
+  const { E, datos } = await estadoDeCuenta(uid, tk, env, op.estado || { mail }, Date.now(), ["martin:gcal_sync", "martin:notif"]);
+  const g = datos["martin:gcal"] || {}, calJarvis = (datos["martin:gcal_sync"] || {}).calId || null;
+  if (g.apagado) return { ok: false, motivo: "apagado" };       // lo desconectó a mano
+  const gtk = await tokenServicio(env, "https://www.googleapis.com/auth/calendar");
+
+  const previos = Array.isArray(g.calendarios) ? g.calendarios : [];
+  const propio = previos.find((c) => String(c.id).toLowerCase() === mail) || {};
+  const cals = [{ id: mail, nombre: propio.nombre || mail, color: propio.color || "#9fe1e7" }].concat(
+    // De los demás, sólo los grupales y los públicos (feriados): su id no se adivina.
+    previos.filter((c) => /@group(\.v)?\.calendar\.google\.com$/.test(c.id) && c.id !== calJarvis).slice(0, 5));
+  const desde = new Date(E.fechasSemana[0] + "T00:00:00-03:00");
+  const rango = "singleEvents=true&orderBy=startTime&maxResults=250&timeZone=" + encodeURIComponent(ZONA_AR) +
+    "&timeMin=" + encodeURIComponent(desde.toISOString()) + "&timeMax=" + encodeURIComponent(new Date(+desde + 35 * 86400000).toISOString());
+
+  let eventos = [];
+  for (let i = 0; i < cals.length; i++) {
+    try {
+      const j = await gfetch(gtk, "calendars/" + encodeURIComponent(cals[i].id) + "/events?" + rango);
+      if (i === 0 && j.accessRole === "freeBusyReader") return { ok: false, motivo: "solo-disponibilidad" };
+      eventos = eventos.concat((j.items || []).map((ev) => normalizarGcal(ev, cals[i])).filter(Boolean));
+      cals[i].leido = true;
+    } catch (e) {
+      if (i > 0) continue;                                       // un calendario secundario no tira abajo todo
+      if (e.status === 404 || e.status === 403) {
+        return { ok: false, motivo: /SERVICE_DISABLED|accessNotConfigured|has not been used/i.test(e.message) ? "api-apagada" : "sin-compartir" };
+      }
+      throw e;                                                   // Google caído: se conserva la copia anterior
+    }
+  }
+  eventos.sort((a, b) => (a.fecha + (a.hora || "00:00")).localeCompare(b.fecha + (b.hora || "00:00")));
+  eventos = eventos.slice(0, 300);
+
+  // Escribir en "Jarvis" (si está compartido con permiso para cambiar).
+  let escribe = null, cambios = 0;
+  if (calJarvis) {
+    try { cambios = await escribirJarvis(gtk, calJarvis, eventosParaGoogle(E, datos, op.conPush), E.N.fechaISOde(E.ahora), op.maxEscrituras || 10); escribe = true; }
+    catch (e) { escribe = false; console.log("[cerebro] no pude escribir en el calendario Jarvis:", e && e.message); }
+  } else escribe = false;
+
+  const nuevo = Object.assign({}, g, { conectado: true, servidor: true, servidorEscribe: !!escribe, email: mail,
+    ultima: new Date().toISOString(), eventos, calendarios: cals.filter((c) => c.leido).map((c) => ({ id: c.id, nombre: c.nombre, color: c.color })) });
+  // Se guarda si cambió algo, o cada 20 minutos para que se vea que está al día.
+  const igual = g.servidor && !!g.servidorEscribe === !!escribe && JSON.stringify(g.eventos || []) === JSON.stringify(eventos);
+  if (!igual || op.guardarSiempre || Date.now() - Date.parse(g.ultima || 0) > 20 * 60000) await guardarGcal(uid, tk, nuevo);
+  return { ok: true, escribe, cambios, eventos: eventos.length, ultima: nuevo.ultima };
+}
+
+// Sólo toca martin:gcal; no pisa ningún otro dato aunque otro aparato escriba a la vez.
+async function guardarGcal(uid, tk, g) {
+  const t = Date.now(), k = "datos.`martin:gcal`";
+  const doc = "projects/" + PROYECTO + "/databases/(default)/documents/jarvis/" + uid;
+  await fsFetch(":commit", tk, { method: "POST", body: JSON.stringify({ writes: [{
+    update: { name: doc, fields: { datos: { mapValue: { fields: { "martin:gcal": aFS({ v: JSON.stringify(g), t, borrado: false }) } } }, updatedAt: aFS(t), device: aFS("cerebro") } },
+    updateMask: { fieldPaths: [k, "updatedAt", "device"] }, currentDocument: { exists: true },
+  }] }) });
+}
+
+// Lo que tiene que estar en el calendario "Jarvis", de hoy a 60 días.
+function eventosParaGoogle(E, datos, conPush) {
+  const cfg = datos["martin:notif"] || {}, marcas = cfg.marcas || {}, gral = cfg.anticipacion == null ? 10 : +cfg.anticipacion;
+  const hoy = E.N.fechaISOde(E.ahora), hasta = fechaMas(hoy, 60), out = [];
+  const poner = (clave, titulo, fecha, hora, dur, area) => {
+    const m = marcas[clave], cuerpo = { summary: titulo, description: (area ? area + " · " : "") + "Se maneja desde Jarvis." };
+    if (hora) {
+      const fin = aMin(hora) + Math.max(5, +dur || 60);
+      cuerpo.start = { dateTime: fecha + "T" + hora + ":00", timeZone: ZONA_AR };
+      cuerpo.end = { dateTime: (fin >= 1440 ? fechaMas(fecha, 1) : fecha) + "T" + hhmm(fin % 1440) + ":00", timeZone: ZONA_AR };
+    } else { cuerpo.start = { date: fecha }; cuerpo.end = { date: fechaMas(fecha, 1) }; }
+    // Si el celular ya recibe los avisos de Jarvis, Google no los repite.
+    const ant = m && (m.ant === 0 || m.ant) ? +m.ant : gral;
+    cuerpo.reminders = { useDefault: false, overrides: m && !conPush ? [{ method: "popup", minutes: Math.max(0, ant) }] : [] };
+    out.push({ clave, cuerpo });
+  };
+  E.eventos.forEach((e) => { if (!e.hecho && e.fecha >= hoy && e.fecha <= hasta) poner("evt::" + e.id, E.N.itemTitulo(e), e.fecha, e.hora, e.duracion, e.categoria); });
+  E.vigentes.forEach((o) => {
+    if (o.completado || o.esRecurrente || !o.dia || !o.hora || E.N.acopleVigente(o)) return;
+    const i = E.N.DIAS.findIndex((d) => d.key === o.dia), fecha = E.fechasSemana[i];
+    if (fecha && fecha >= hoy) poner("obj::" + o.id, o.tarea || o.subseccion || o.seccion, fecha, o.hora, o.duracion, o.categoria);
+  });
+  return out;
+}
+
+// Deja el calendario igual a la lista. El id de cada evento sale de su clave,
+// así que repetir la operación nunca duplica.
+async function escribirJarvis(gtk, calId, lista, hoy, max) {
+  const base = "calendars/" + encodeURIComponent(calId) + "/events";
+  const hay = {}; let pagina = "";
+  do {
+    const j = await gfetch(gtk, base + "?maxResults=250&singleEvents=false&timeMin=" + encodeURIComponent(hoy + "T00:00:00-03:00") + (pagina ? "&pageToken=" + pagina : ""));
+    if (["writer", "owner"].indexOf(j.accessRole) === -1) throw new Error("sólo lectura (" + j.accessRole + ")");
+    (j.items || []).forEach((e) => { const p = (e.extendedProperties && e.extendedProperties.private) || {}; if (p.jarvis) hay[e.id] = p.jarvisFirma || ""; });
+    pagina = j.nextPageToken || "";
+  } while (pagina);
+  let n = 0;
+  const quiero = {};
+  for (const x of lista) {
+    const id = "jv" + (await huella(x.clave)).slice(0, 40), firma = (await huella(JSON.stringify(x.cuerpo))).slice(0, 16);
+    quiero[id] = true;
+    if (hay[id] === firma || n >= max) continue;
+    const cuerpo = Object.assign({}, x.cuerpo, { status: "confirmed", extendedProperties: { private: { jarvis: x.clave, jarvisFirma: firma } } });
+    if (id in hay) await gfetch(gtk, base + "/" + id, "PUT", cuerpo);
+    else {
+      try { await gfetch(gtk, base, "POST", Object.assign({ id }, cuerpo)); }
+      catch (e) { if (e.status !== 409) throw e; await gfetch(gtk, base + "/" + id, "PUT", cuerpo); }   // existió y se había borrado
+    }
+    n++;
+  }
+  for (const id of Object.keys(hay)) {
+    if (quiero[id] || n >= max) continue;
+    await gfetch(gtk, base + "/" + id, "DELETE").catch((e) => { if (e.status !== 404 && e.status !== 410) throw e; });
+    n++;
+  }
+  return n;
+}
+
+// La app pide leer YA (al abrir, al volver, o con "Actualizar").
+async function gcalLeer(req, env) {
+  const u = await usuario(req);                                  // Firestore validó el token
+  const tk = await tokenServicio(env), estado = await leerEstado(u.uid, tk);
+  estado.mail = mailDelToken(u.idToken);                         // del login recién validado
+  const aparatos = await fsFetch("/jarvis/" + u.uid + "/aparatos?pageSize=1", tk);
+  const r = await sincronizarGoogle(u.uid, tk, env, { estado, maxEscrituras: 25, conPush: !!(aparatos && aparatos.documents), guardarSiempre: true });
+  await guardarEstado(u.uid, { gcalT: Date.now(), mail: estado.mail || "" }, tk).catch(() => {});
+  return Object.assign({ correo: JSON.parse(env.FIREBASE_SA).client_email }, r);
+}
+
 async function huella(llave) {
   const h = await crypto.subtle.digest("SHA-256", bytes(String(llave)));
   return Array.from(new Uint8Array(h)).map((b) => ("0" + b.toString(16)).slice(-2)).join("");
@@ -1074,6 +1287,7 @@ async function mcp(req, env, ctx, url) {
   const enCabecera = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const c = await cuentaDeLlave(env, enRuta || enCabecera);
   if (!c) return json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Llave de Jarvis inválida o revocada. Genere una nueva en la app: Cuenta y datos › Conectar con Claude." } }, 401);
+  c.env = env;
   if (ctx && ctx.waitUntil) ctx.waitUntil(marcarUso(c).catch(() => {}));
 
   let msg; try { msg = await req.json(); } catch (_) { return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON ilegible" } }, 400); }
@@ -1115,7 +1329,16 @@ async function atenderMcp(m, c) {
       if (!h) return rpcError(m.id, -32602, "Herramienta desconocida: " + p.name);
       try {
         for (let intento = 0; ; intento++) {
-          const datosNube = await cargarDatosCuenta(c);
+          let datosNube = await cargarDatosCuenta(c);
+          // La agenda se contesta con Google al día: si la copia tiene más de 3
+          // minutos, se relee antes.
+          const g = datosNube["martin:gcal"];
+          if (h.name === "ver_agenda" && !intento && c.env && (!g || !g.apagado) && Date.now() - Date.parse((g && g.ultima) || 0) > 3 * 60000) {
+            try {
+              const r = await sincronizarGoogle(c.uid, c.tk, c.env, { estado: { mail: String(c.mail || "").toLowerCase() }, conPush: true, maxEscrituras: 10 });
+              if (r.ok) datosNube = await cargarDatosCuenta(c);
+            } catch (e) { console.log("[cerebro] Google antes de ver_agenda:", e && e.message); }
+          }
           const esDueno = c.mail === DUENO_MAIL;
           // Corte del domingo 10:00 pendiente (la app no se abrió desde entonces):
           // se aplica antes de leer o escribir, igual que lo haría la app.
@@ -1219,7 +1442,7 @@ const HERRAMIENTAS = [
       for (let i = 0; i < n; i++) out.push(textoDia(E, sumarDias(E, desde, i), hechos));
       const ahora = "Ahora: " + nombreFecha(E, E.N.fechaISOde(E.ahora)) + ", " + E.N.minutesToTime(E.ahora.getHours() * 60 + E.ahora.getMinutes()) + ".";
       const g = E.gcal;
-      const notaG = g && g.conectado ? "\n(Google Calendar: lo que la app leyó por última vez" + (isFinite(+new Date(g.ultima)) && g.ultima ? ", " + new Date(+new Date(g.ultima) + DESFASE_AR_MIN * 60000).toISOString().slice(0, 16).replace("T", " ") : "") + "; abarca 14 días. Esos eventos se cambian en Google Calendar, no acá.)" : "";
+      const notaG = g && g.conectado ? "\n(Google Calendar: lo que la app leyó por última vez" + (isFinite(+new Date(g.ultima)) && g.ultima ? ", " + new Date(+new Date(g.ultima) + DESFASE_AR_MIN * 60000).toISOString().slice(0, 16).replace("T", " ") : "") + ". Esos eventos se cambian en Google Calendar, no acá.)" : "";
       const nota = notaG + (out.some((x, i) => !E.fechasSemana.includes(sumarDias(E, desde, i))) ? "\n(Fuera de esta semana sólo se ven la rutina y los eventos: los objetivos semanales son de la semana en curso.)" : "");
       return ahora + "\n\n" + out.join("\n\n") + nota;
     },

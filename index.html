@@ -1031,6 +1031,13 @@
         function poner(k, v) {
           var previo = localStorage.getItem(k);
           if (previo === v) return;
+          // Google Calendar lo relee el servidor cada pocos minutos: nadie lo
+          // guarda en memoria, así que alcanza con redibujar, sin recargar.
+          if (k === "martin:gcal" || k === "martin:gcal_sync") {
+            if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+            setTimeout(function () { if (window.JarvisGCal && window.JarvisGCal.releer) window.JarvisGCal.releer(); }, 0);
+            return;
+          }
           if (montado && previo !== null && pantalla[k] === undefined) pantalla[k] = previo;
           if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
           cambios++;
@@ -1650,6 +1657,11 @@
           conectado: !!d.conectado, email: d.email || "", ultima: d.ultima || null,
           eventos: d.eventos || [], calendarios: d.calendarios || [],
           tokenVivo: !!tokenVigente(), error: errorUlt, ocupado: ocupado,
+          permanente: !!d.servidor,
+          // Si el servidor leyó DESPUÉS de la última respuesta que vio esta
+          // pantalla, manda lo que dejó anotado él.
+          servidor: d.servidor && d.ultima && +new Date(d.ultima) > servidor.visto
+            ? { correo: servidor.correo, motivo: "", escribe: !!d.servidorEscribe, visto: servidor.visto } : servidor,
           hayCuenta: !!usuario()
         };
       }
@@ -1776,7 +1788,7 @@
           var tok = r && r.credential && r.credential.accessToken;
           if (!tok) throw new Error("Google no devolvió el permiso del Calendario.");
           sessionStorage.setItem(TOK, JSON.stringify({ token: tok, uid: u.uid, exp: Date.now() + 55 * 60 * 1000 }));
-          var d = leer(); d.conectado = true; d.escribe = true; d.email = u.email || ""; guardar(d);
+          var d = leer(); d.conectado = true; d.escribe = true; delete d.apagado; d.email = u.email || ""; guardar(d);
           ocupado = false;
           return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
         }).catch(function (e) {
@@ -1787,15 +1799,66 @@
         });
       }
 
-      // Actualizar si el permiso sigue vivo; si venció, pedirlo de nuevo.
+      // ── CONEXIÓN PERMANENTE (2026-12-22) ─────────────────────────────────
+      // El permiso del navegador dura una hora y no se puede renovar solo: por
+      // eso la copia quedaba vieja. Si el calendario está COMPARTIDO con la
+      // cuenta de servicio de Jarvis, lo lee el servidor (cerebro) cada pocos
+      // minutos, sin permisos que venzan y con la app cerrada. Acá sólo se le
+      // pide que lea YA (al abrir, al volver a la app o con "Actualizar").
+      var servidor = { correo: "", motivo: "", escribe: null, visto: 0 };
+      var pidiendo = null;
+      function porServidor() { return !!leer().servidor; }
+      function leerServidor() {
+        if (pidiendo) return pidiendo;
+        var u = usuario(), base = window.JarvisPush && window.JarvisPush.cerebro && window.JarvisPush.cerebro();
+        if (!u || !base) return Promise.reject(new Error("Sin conexión con la cuenta."));
+        ocupado = true; avisar();
+        pidiendo = u.getIdToken().then(function (t) {
+          return fetch(base + "/gcal/leer", { method: "POST", headers: { Authorization: "Bearer " + t } });
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            if (!r.ok) throw new Error(r.status === 404 ? "SERVIDOR_VIEJO" : (j.error || ("El servidor respondió " + r.status)));
+            return j;
+          });
+        }).then(function (j) {
+          servidor = { correo: j.correo || "", motivo: j.motivo || "", escribe: j.escribe == null ? null : j.escribe, visto: Date.now() };
+          errorUlt = "";
+          return j;
+        }).finally(function () { pidiendo = null; ocupado = false; avisar(); });
+        return pidiendo;
+      }
+      // Al abrir y cada vez que se vuelve a la app, si lo leído tiene más de 2
+      // minutos. Lo que cambió llega por la nube, como cualquier otro dato.
+      function leerSiHaceFalta() {
+        if (document.hidden || !usuario() || leer().apagado) return;
+        var u = leer().ultima, hace = u ? Date.now() - new Date(u).getTime() : Infinity;
+        if (hace < 2 * 60000 || Date.now() - servidor.visto < 60000) return;
+        leerServidor().catch(function (e) { servidor.visto = Date.now(); servidor.motivo = (e && e.message) || ""; avisar(); });
+      }
+      setTimeout(leerSiHaceFalta, 6000);
+      setInterval(leerSiHaceFalta, 5 * 60000);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(leerSiHaceFalta, 800); });
+
+      // Actualizar: primero el servidor; si el calendario todavía no está
+      // compartido, el camino de antes (permiso del navegador, una hora).
       function refrescar() {
+        return leerServidor().then(function (j) {
+          if (j.ok) return leer().eventos || [];
+          return refrescarNavegador();
+        }, function (e) {
+          if (!porServidor()) return refrescarNavegador();
+          errorUlt = "No pude leer Google ahora: " + ((e && e.message) || "sin conexión") + ". Se reintenta solo."; avisar();
+          throw e;
+        });
+      }
+      function refrescarNavegador() {
         if (!tokenVigente()) return conectar();
         return actualizar().then(function (r) { sincronizarAvisos().catch(function () {}); return r; });
       }
 
       function desconectar() {
         try { sessionStorage.removeItem(TOK); } catch (_) {}
-        guardar({ conectado: false });
+        guardar({ conectado: false, apagado: true });   // `apagado`: el servidor tampoco lo lee
         errorUlt = "";
         avisar();
       }
@@ -1887,6 +1950,7 @@
 
       function sincronizarAvisos() {
         var tok = tokenVigente(), d = leer(), N = window.JarvisNotif;
+        if (d.servidor && d.servidorEscribe) return Promise.resolve(null);   // ya lo hace el servidor
         if (!tok || !d.conectado || !d.escribe || !N) return Promise.resolve(null);
         if (sincronizando) { pendiente = true; return Promise.resolve(null); }
         sincronizando = true;
@@ -1953,6 +2017,7 @@
       window.JarvisGCal = {
         sincronizarAvisos: sincronizarAvisos, programarSync: programarSync, estadoSync: estadoSync,
         conectar: conectar, actualizar: actualizar, refrescar: refrescar, desconectar: desconectar,
+        leerServidor: leerServidor, releer: avisar,
         estado: estado, eventosDe: eventosDe, tokenVivo: function () { return !!tokenVigente(); },
         onCambio: function (cb) {
           oyentes.push(cb); cb(estado());
@@ -2063,6 +2128,13 @@
         return aMin(m.hora) - ant;
       }
 
+      // La marca es una foto; lo que suena es lo que HOY dice Mi día. La app
+      // devuelve la marca con el nombre y la hora de hoy, o null si hoy no está.
+      function alDia(k, m) {
+        try { if (typeof window.JarvisNotifAlDia === "function") return window.JarvisNotifAlDia(k, m); } catch (_) {}
+        return m;
+      }
+
       function tick(motivo) {
         diag.ultimoTick = Date.now();
         diag.motivo = motivo || "reloj";
@@ -2072,7 +2144,7 @@
         var hk = hoyKey(), f = fechaHoy(), ahora = minAhora();
         var av = avisadas(), cambio = false, limpiar = false;
         Object.keys(marcas).forEach(function (k) {
-          var m = marcas[k];
+          var m = alDia(k, marcas[k]);
           var objetivo = momentoDe(m, hk, f, antGral);
           if (objetivo == null) return;
           // La app puede decir "este ya no va": objetivo cumplido, archivado,
@@ -2171,10 +2243,11 @@
           var av = avisadas();
           var pendientes = [];
           Object.keys(marcas).forEach(function (k) {
-            var objetivo = momentoDe(marcas[k], hk, f, antGral);
+            var m = alDia(k, marcas[k]);
+            var objetivo = momentoDe(m, hk, f, antGral);
             if (objetivo == null) return;
             pendientes.push({
-              clave: k, titulo: marcas[k].titulo, hora: marcas[k].hora,
+              clave: k, titulo: m.titulo, hora: m.hora,
               suena: hhmm(objetivo), enMinutos: objetivo - ahora,
               yaAvisado: !!av[k + "|" + f], prueba: !!marcas[k].prueba,
             });
@@ -3492,9 +3565,33 @@ function marcaViva(clave, m, ctx) {
   if (id.indexOf("custom-") === 0) return (BLOQUES_CUSTOM[pref] || []).some((b) => b.id === id);
   if (id.indexOf("gen-") === 0) {
     const g = (RUTINA_GENERAL || []).find((x) => "gen-" + x.id === id);
-    return !!g && (g.dias || []).indexOf(pref) !== -1;
+    if (!g || (g.dias || []).indexOf(pref) === -1) return false;
+    const b = buildDayAgenda(pref, []).find((x) => idBase(x.id) === idBase(id));
+    const ov = ctx.semKey ? SEMANA_OVERRIDES[ctx.semKey + "::" + pref + "::" + id] : null;
+    if (b && m && m.hora && m.hora !== b.hora && m.titulo !== b.titulo && !(ov && !ov.oculto && (ov.hora === m.hora || ov.titulo === m.titulo))) return false;
   }
   return true;
+}
+function marcaAlDia(clave, m, agendaHoy, dayKey) {
+  const k = String(clave), corte = k.indexOf("::");
+  if (!m || corte < 0 || m.prueba) return m;
+  const pref = k.slice(0, corte), id = k.slice(corte + 2);
+  let b = null;
+  if (pref === "evt") {
+    b = agendaHoy.find((x) => x.tipo === "evento" && String(x.eventoId) === id);
+    if (!b) return m;
+  } else if (pref === "obj") {
+    b = agendaHoy.find((x) => x.tipo === "objetivo" && String(x.objetivoId) === id);
+    if (!b) return m;
+  } else {
+    if (pref !== dayKey) return m;
+    b = agendaHoy.find((x) => idBase(x.id) === idBase(id));
+    if (!b) return null;
+  }
+  return { ...m, titulo: b.titulo, hora: b.hora, duracion: b.duracion };
+}
+function cruceReal(ch) {
+  return !ch.a.libre && !ch.b.libre;
 }
 function choquesDeAgenda(agenda) {
   const orden = (agenda || []).slice().sort((x, y) => timeToMinutes(x.hora) - timeToMinutes(y.hora));
@@ -3782,7 +3879,7 @@ function useGCalVer() {
     if (!api) return void 0;
     const tocar = () => {
       const st = api.estado();
-      if (st.conectado && st.tokenVivo && !st.ocupado && (!st.ultima || Date.now() - new Date(st.ultima).getTime() > 15 * 6e4)) {
+      if (st.conectado && !st.permanente && st.tokenVivo && !st.ocupado && (!st.ultima || Date.now() - new Date(st.ultima).getTime() > 15 * 6e4)) {
         api.actualizar().catch(() => {
         });
       }
@@ -4415,6 +4512,7 @@ function GCalRenglonDia({ todoElDia }) {
   if (!api || !st || !st.conectado) return null;
   const ultima = st.ultima ? new Date(st.ultima).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
   const vieja = !st.ultima || Date.now() - new Date(st.ultima).getTime() > 3 * 36e5;
+  const deOtroDia = st.ultima && fechaISOde(new Date(st.ultima)) !== fechaISOde(/* @__PURE__ */ new Date());
   return /* @__PURE__ */ React.createElement("div", { className: "rounded-2xl px-3.5 py-2.5 bg-white dark:bg-neutral-900 flex items-center gap-2 flex-wrap text-[12px]" }, /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-1.5 font-semibold text-neutral-700 dark:text-neutral-200 shrink-0" }, /* @__PURE__ */ React.createElement(Calendar, { size: 13 }), " Google Calendar"), todoElDia.map((e) => /* @__PURE__ */ React.createElement(
     "span",
     {
@@ -4424,7 +4522,7 @@ function GCalRenglonDia({ todoElDia }) {
       title: (e.calendario ? e.calendario + " \xB7 " : "") + "todo el d\xEDa"
     },
     e.titulo
-  )), /* @__PURE__ */ React.createElement("span", { className: `ml-auto flex items-center gap-2 ${vieja ? "text-amber-700 dark:text-amber-400" : "text-neutral-500"}` }, st.error && st.error !== "API_APAGADA" ? st.error : st.error === "API_APAGADA" ? "Falta habilitar la API de Calendar (ver Cuenta y datos)." : ultima ? "Le\xEDdo " + ultima : "Sin leer todav\xEDa", /* @__PURE__ */ React.createElement(
+  )), /* @__PURE__ */ React.createElement("span", { className: `ml-auto flex items-center gap-2 ${vieja ? "text-amber-700 dark:text-amber-400" : "text-neutral-500"}` }, st.error && st.error !== "API_APAGADA" ? st.error : st.error === "API_APAGADA" ? "Falta habilitar la API de Calendar (ver Cuenta y datos)." : ultima ? deOtroDia ? "Copia vieja, del " + new Date(st.ultima).toLocaleDateString("es-AR", { day: "numeric", month: "short" }) : "Le\xEDdo " + ultima : "Sin leer todav\xEDa", /* @__PURE__ */ React.createElement(
     "button",
     {
       onClick: () => api.refrescar().catch(() => {
@@ -11268,6 +11366,28 @@ function ConectarClaudeCard() {
   const hay = (llaves || []).length > 0;
   return /* @__PURE__ */ React.createElement("div", { style: { background: "var(--card)", border: "0.5px solid var(--border)", borderRadius: 20, padding: 20 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2 flex-wrap", style: { marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2", style: { fontSize: 13, fontWeight: 500, color: "var(--text-primary)" } }, /* @__PURE__ */ React.createElement(Sparkles, { size: 15 }), " Conectar con Claude"), hay ? /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-400 border border-green-300 dark:border-green-800" }, llaves.length === 1 ? "1 conexi\xF3n" : llaves.length + " conexiones") : /* @__PURE__ */ React.createElement("span", { className: "text-[11px] px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500" }, "Sin conectar")), /* @__PURE__ */ React.createElement("p", { style: { fontSize: 12, color: "var(--text-secondary)", marginBottom: 12 } }, "Con esta conexi\xF3n, Claude (en el chat o en el modo voz, en el celular o la compu, aunque la PC est\xE9 apagada) puede ver tu agenda, tus objetivos de la semana, \u201CI have a dream\u201D y tus pr\xF3ximos eventos, y tambi\xE9n ", /* @__PURE__ */ React.createElement("b", null, "agendar y modificar"), ": eventos, objetivos de la semana (d\xEDa, hora, cumplido, archivar), bloques hechos y to-do's. Cada cambio queda registrado y le pod\xE9s pedir a Claude que lo deshaga."), nueva && /* @__PURE__ */ React.createElement("div", { className: "mb-3 text-[12px] px-3 py-3 rounded-lg border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950/20 space-y-2" }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold text-green-800 dark:text-green-300" }, "Conexi\xF3n \u201C", nueva.nombre, "\u201D lista. Esta direcci\xF3n se muestra una sola vez:"), /* @__PURE__ */ React.createElement("div", { className: "font-mono break-all select-all px-2 py-1.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800", style: { fontSize: 11 } }, nueva.direccion), /* @__PURE__ */ React.createElement("button", { onClick: copiar, className: btnSecundario }, copiado ? /* @__PURE__ */ React.createElement(Check, { size: 14 }) : /* @__PURE__ */ React.createElement(Copy, { size: 14 }), " ", copiado ? "Copiada" : "Copiar direcci\xF3n"), /* @__PURE__ */ React.createElement("ol", { className: "list-decimal pl-5 space-y-0.5 text-neutral-700 dark:text-neutral-300" }, /* @__PURE__ */ React.createElement("li", null, "En Claude (claude.ai o la app de escritorio): ", /* @__PURE__ */ React.createElement("b", null, "Configuraci\xF3n \u203A Conectores \u203A Agregar conector personalizado"), "."), /* @__PURE__ */ React.createElement("li", null, "Nombre: ", /* @__PURE__ */ React.createElement("b", null, "Jarvis"), ". Direcci\xF3n: pegue la de arriba. ", /* @__PURE__ */ React.createElement("b", null, "Agregar"), "."), /* @__PURE__ */ React.createElement("li", null, "En una conversaci\xF3n, active \u201CJarvis\u201D desde el bot\xF3n ", /* @__PURE__ */ React.createElement("b", null, "+"), " \u203A Conectores y preg\xFAntele \u201C\xBFqu\xE9 tengo hoy?\u201D.")), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Es como una contrase\xF1a: no la comparta. Si se le escapa, rev\xF3quela abajo y genere otra.")), /* @__PURE__ */ React.createElement("button", { onClick: generar, disabled: ocupado || !usuario(), className: btnPrincipal }, /* @__PURE__ */ React.createElement(Sparkles, { size: 15 }), " ", ocupado ? "Un momento\u2026" : hay ? "Generar otra conexi\xF3n" : "Generar conexi\xF3n"), !usuario() && /* @__PURE__ */ React.createElement("p", { className: "text-[11.5px] text-neutral-500 mt-2" }, "Hace falta haber entrado a Jarvis con tu cuenta de Google y tener la nube conectada."), hay && /* @__PURE__ */ React.createElement("div", { className: "mt-3 space-y-1.5" }, llaves.map((l) => /* @__PURE__ */ React.createElement("div", { key: l.id, className: "flex items-center justify-between gap-2 text-[12px] px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-800" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, l.nombre), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Creada ", fecha(l.creada), " \xB7 \xFAltimo uso ", fecha(l.ultimoUso))), /* @__PURE__ */ React.createElement("button", { onClick: () => revocar(l), disabled: ocupado, className: btnSecundario }, /* @__PURE__ */ React.createElement(Trash2, { size: 13 }), " Revocar")))), error && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300" }, error));
 }
+function GCalPermanente({ st, api, btn }) {
+  const [copiado, setCopiado] = useState(false);
+  const sv = st.servidor || {};
+  useEffect(() => {
+    if (!sv.correo) api.leerServidor().catch(() => {
+    });
+  }, []);
+  const copiar = () => {
+    navigator.clipboard.writeText(sv.correo).then(() => {
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2500);
+    }, () => {
+    });
+  };
+  const caja = "mt-3 text-[13px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-2";
+  const listo = st.permanente && !sv.motivo;
+  if (listo && sv.escribe !== false) {
+    return /* @__PURE__ */ React.createElement("div", { className: caja }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Conexi\xF3n permanente activa"), /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Jarvis lee tu Google Calendar solo cada pocos minutos, aunque la app est\xE9 cerrada.", sv.escribe ? " Tus eventos y objetivos con hora aparecen en Google, en el calendario \u201CJarvis\u201D." : ""));
+  }
+  return /* @__PURE__ */ React.createElement("div", { className: caja }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, listo ? "Falta un paso: que tus eventos lleguen a Google" : "Dejar la conexi\xF3n permanente"), !sv.correo ? /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, st.ocupado ? "Consultando al servidor\u2026" : "El servidor de Jarvis todav\xEDa no tiene esta funci\xF3n: falta pegar la versi\xF3n nueva en Cloudflare.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "En la compu, abr\xED Google Calendar \u203A Configuraci\xF3n \u203A ", listo ? "calendario \u201CJarvis\u201D" : "tu calendario", " \u203A \u201CCompartir con determinadas personas\u201D, y agreg\xE1 esta direcci\xF3n con el permiso \u201C", listo ? "Hacer cambios en los eventos" : "Ver todos los detalles de los eventos", "\u201D:"), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-[12px] break-all select-all" }, sv.correo), /* @__PURE__ */ React.createElement("div", { className: "flex gap-2 flex-wrap" }, /* @__PURE__ */ React.createElement("button", { onClick: copiar, className: btn }, copiado ? "Copiada" : "Copiar direcci\xF3n"), /* @__PURE__ */ React.createElement("button", { onClick: () => api.leerServidor().catch(() => {
+  }), disabled: st.ocupado, className: btn }, "Ya lo compart\xED, probar")), sv.motivo === "solo-disponibilidad" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "Est\xE1 compartido, pero s\xF3lo como \u201Clibre/ocupado\u201D: cambi\xE1 el permiso a \u201CVer todos los detalles\u201D.")));
+}
 function GoogleCalendarCard() {
   const api = window.JarvisGCal;
   const [st, setSt] = useState(() => api ? api.estado() : null);
@@ -11275,7 +11395,7 @@ function GoogleCalendarCard() {
   useEffect(() => {
     if (!api) return;
     const s = api.estado();
-    if (s.conectado && s.tokenVivo && (!s.ultima || Date.now() - new Date(s.ultima).getTime() > 15 * 6e4)) {
+    if (s.conectado && !s.permanente && s.tokenVivo && (!s.ultima || Date.now() - new Date(s.ultima).getTime() > 15 * 6e4)) {
       api.actualizar().catch(() => {
       });
     }
@@ -11314,14 +11434,14 @@ function GoogleCalendarCard() {
     },
     /* @__PURE__ */ React.createElement(X, { size: 14 }),
     " Desconectar"
-  )), (() => {
+  )), /* @__PURE__ */ React.createElement(GCalPermanente, { st, api, btn: btnSecundario }), (() => {
     const sy = api.estadoSync ? api.estadoSync() : null;
-    if (!sy) return null;
+    if (!sy || st.permanente && st.servidor.escribe) return null;
     const cuando = sy.ultima ? new Date(sy.ultima).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : null;
     return /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 space-y-1.5" }, /* @__PURE__ */ React.createElement("div", { className: "font-semibold" }, "Avisos en Google Calendar"), !sy.activo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, "Falta darle a Jarvis permiso para ", /* @__PURE__ */ React.createElement("b", null, "escribir"), " en tu Calendario (hoy s\xF3lo puede leer)."), /* @__PURE__ */ React.createElement("button", { onClick: () => api.conectar().catch(() => {
     }), disabled: st.ocupado, className: btnPrincipal }, /* @__PURE__ */ React.createElement(CalendarPlus, { size: 14 }), " Dar permiso y mandar mis avisos")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "text-neutral-500" }, sy.cuantos, " ", sy.cuantos === 1 ? "aviso" : "avisos", " en el calendario \u201CJarvis\u201D", cuando ? " \xB7 \xFAltima vez " + cuando : "", ".", " ", "Se manda solo cada vez que prend\xE9s o cambi\xE1s una campanita, mientras el permiso est\xE9 vivo (dura una hora; \u201CActualizar\u201D lo renueva)."), /* @__PURE__ */ React.createElement("button", { onClick: () => (st.tokenVivo ? api.sincronizarAvisos() : api.refrescar()).catch(() => {
     }), disabled: st.ocupado, className: btnSecundario }, /* @__PURE__ */ React.createElement(RefreshCw, { size: 14 }), " Mandar mis avisos ahora")), sy.error === "SIN_PERMISO_ESCRITURA" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "Google no dej\xF3 escribir: en la ventanita hay que dejar tildado el permiso del Calendario. Volv\xE9 a tocar \u201CDar permiso\u201D."), sy.error && sy.error !== "SIN_PERMISO_ESCRITURA" && /* @__PURE__ */ React.createElement("div", { className: "text-amber-700 dark:text-amber-300" }, "No pude escribir en Calendar: ", sy.error));
-  })()), st.error && !apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300" }, st.error), apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 space-y-1" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Falta un paso \xFAnico en Google Cloud:"), " habilitar la API de Google Calendar en el proyecto ", /* @__PURE__ */ React.createElement("b", null, "jarvis-6f7a8"), "."), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("a", { href: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=jarvis-6f7a8", target: "_blank", rel: "noopener noreferrer", className: "underline font-semibold" }, "Abrir la API de Calendar"), " ", "\u2192 \u201CHabilitar\u201D. Esper\xE1 un minuto y toc\xE1 \u201CActualizar\u201D.")), st.conectado && /* @__PURE__ */ React.createElement("div", { className: "mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "text-[11px] font-bold uppercase tracking-wide text-neutral-500 mb-2" }, "Lo que viene"), porDia.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "text-[12px] text-neutral-500" }, st.ultima ? "Nada en tus calendarios para los pr\xF3ximos 14 d\xEDas." : "Toc\xE1 \u201CActualizar\u201D para leer tus calendarios.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-3" }, porDia.map((g) => /* @__PURE__ */ React.createElement("div", { key: g.fecha }, /* @__PURE__ */ React.createElement("div", { className: "text-[12px] font-semibold text-amber-700 dark:text-amber-400 mb-1" }, nombreDia(g.fecha)), /* @__PURE__ */ React.createElement("div", { className: "space-y-1" }, g.items.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.id, className: "flex items-start gap-2 text-[12.5px]" }, /* @__PURE__ */ React.createElement("span", { className: "tabular-nums text-neutral-500 shrink-0", style: { width: 62 } }, e.todoElDia ? "Todo el d\xEDa" : e.hora), /* @__PURE__ */ React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5", style: { background: e.color || "#C9A227" } }), /* @__PURE__ */ React.createElement("span", { className: "min-w-0" }, /* @__PURE__ */ React.createElement("span", { style: { color: "var(--text-primary)" } }, e.titulo), e.calendario && /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, " \xB7 ", e.calendario))))))))), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500 mt-4 leading-relaxed" }, "El permiso de Google dura una hora en cada aparato; cuando vence, \u201CActualizar\u201D lo renueva con un toque. Lo le\xEDdo viaja con tu cuenta, as\xED que el celular ve lo que se ley\xF3 en la compu."));
+  })()), st.error && !apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300" }, st.error), apiApagada && /* @__PURE__ */ React.createElement("div", { className: "mt-3 text-[12px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 space-y-1" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "Falta un paso \xFAnico en Google Cloud:"), " habilitar la API de Google Calendar en el proyecto ", /* @__PURE__ */ React.createElement("b", null, "jarvis-6f7a8"), "."), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("a", { href: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=jarvis-6f7a8", target: "_blank", rel: "noopener noreferrer", className: "underline font-semibold" }, "Abrir la API de Calendar"), " ", "\u2192 \u201CHabilitar\u201D. Esper\xE1 un minuto y toc\xE1 \u201CActualizar\u201D.")), st.conectado && /* @__PURE__ */ React.createElement("div", { className: "mt-4" }, /* @__PURE__ */ React.createElement("div", { className: "text-[11px] font-bold uppercase tracking-wide text-neutral-500 mb-2" }, "Lo que viene"), porDia.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "text-[12px] text-neutral-500" }, st.ultima ? "Nada en tus calendarios para los pr\xF3ximos 14 d\xEDas." : "Toc\xE1 \u201CActualizar\u201D para leer tus calendarios.") : /* @__PURE__ */ React.createElement("div", { className: "space-y-3" }, porDia.map((g) => /* @__PURE__ */ React.createElement("div", { key: g.fecha }, /* @__PURE__ */ React.createElement("div", { className: "text-[12px] font-semibold text-amber-700 dark:text-amber-400 mb-1" }, nombreDia(g.fecha)), /* @__PURE__ */ React.createElement("div", { className: "space-y-1" }, g.items.map((e) => /* @__PURE__ */ React.createElement("div", { key: e.id, className: "flex items-start gap-2 text-[12.5px]" }, /* @__PURE__ */ React.createElement("span", { className: "tabular-nums text-neutral-500 shrink-0", style: { width: 62 } }, e.todoElDia ? "Todo el d\xEDa" : e.hora), /* @__PURE__ */ React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0 mt-1.5", style: { background: e.color || "#C9A227" } }), /* @__PURE__ */ React.createElement("span", { className: "min-w-0" }, /* @__PURE__ */ React.createElement("span", { style: { color: "var(--text-primary)" } }, e.titulo), e.calendario && /* @__PURE__ */ React.createElement("span", { className: "text-neutral-500" }, " \xB7 ", e.calendario))))))))), !st.permanente && /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-neutral-500 mt-4 leading-relaxed" }, "El permiso de Google dura una hora en cada aparato; cuando vence, \u201CActualizar\u201D lo renueva con un toque. Lo le\xEDdo viaja con tu cuenta, as\xED que el celular ve lo que se ley\xF3 en la compu."));
 }
 const NotasStore = function() {
   const notas = /* @__PURE__ */ new Map();
@@ -13846,10 +13966,10 @@ const AYUDA = {
     que: "Tus conexiones y la sincronizaci\xF3n entre la compu y el celular.",
     botones: [
       ["Conectar Google Calendar", "le da permiso a Jarvis para LEER tus calendarios de Google (pr\xF3ximos 14 d\xEDas). Usa la misma cuenta con la que entraste."],
-      ["Actualizar", "vuelve a leer el Calendar. El permiso de Google dura una hora: si venci\xF3, lo renueva con un toque."],
+      ["Actualizar", "vuelve a leer el Calendar en el momento. Con la conexi\xF3n permanente, adem\xE1s se lee solo cada pocos minutos."],
       ["Este aparato manda / La nube manda", "reparan la cuenta cuando un aparato muestra datos viejos."]
     ],
-    reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "Jarvis s\xF3lo LEE tu Google Calendar: no crea ni cambia eventos all\xE1."]
+    reglas: ["Los datos viven en tu cuenta en la nube; cada aparato baja y sube sus cambios solo.", "En Google, Jarvis s\xF3lo escribe en su propio calendario, \u201CJarvis\u201D: tus otros calendarios no los toca."]
   }
 };
 function AyudaPestana({ tabKey, etiqueta, onTour }) {
@@ -15070,7 +15190,7 @@ function App() {
     agenda: (dayKey) => {
       const i = DIAS.findIndex((d) => d.key === dayKey);
       const wd = getWeekDates(now);
-      return buildDayAgenda(dayKey, objetivosVigentes(objetivosVista, taxonomia), semanaKeyDe(now), wd[i] ? fechaISOde(wd[i]) : null);
+      return buildDayAgenda(dayKey, objetivosVigentes(objetivosVista, taxonomia), semanaKeyDe(now), wd[i] ? fechaISOde(wd[i]) : null, { gcal: true });
     },
     hecha: (b, sid) => {
       if (String(sid).indexOf("td-") === 0) return !!((b.subtareas || []).find((x) => x.id === sid) || {}).hecha;
@@ -15140,12 +15260,31 @@ function App() {
       delete window.JarvisNotifSaltear;
     };
   }, []);
+  const agendaHoyRef = useRef(null);
+  const gcalLeido = useGCalVer();
+  useEffect(() => {
+    if (!loaded) {
+      agendaHoyRef.current = null;
+      return;
+    }
+    const d = /* @__PURE__ */ new Date(), dayKey = DIAS[d.getDay()].key;
+    agendaHoyRef.current = { dayKey, agenda: buildDayAgenda(dayKey, objetivosVigentes(objetivosVista, taxonomia), semanaKeyDe(d), fechaISOde(d), { gcal: true }) };
+  }, [loaded, now, objetivos, objetivosVista, taxonomia, eventos, rutinaGeneral, rutinaTick, gcalLeido]);
+  useEffect(() => {
+    window.JarvisNotifAlDia = (clave, m) => {
+      const a = agendaHoyRef.current;
+      return a ? marcaAlDia(clave, m, a.agenda, a.dayKey) : m;
+    };
+    return () => {
+      delete window.JarvisNotifAlDia;
+    };
+  }, []);
   useEffect(() => {
     if (!loaded || !window.JarvisNotif) return;
     if (window.JarvisSync && window.JarvisSync.recargaPendiente && window.JarvisSync.recargaPendiente()) return;
     const N = window.JarvisNotif;
     const marcas = N.lista() || {};
-    const ctx = { objetivos, recurrentes, hoy: hoyISO() };
+    const ctx = { objetivos, recurrentes, hoy: hoyISO(), semKey: semanaKeyDe(/* @__PURE__ */ new Date()) };
     Object.keys(marcas).forEach((k) => {
       const viva = marcaViva(k, marcas[k], ctx);
       const vieja = /^[A-Za-z]+::obj-/.test(k) && k.indexOf("obj::") !== 0;
