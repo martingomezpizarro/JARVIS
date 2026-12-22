@@ -166,6 +166,9 @@
       --area-violeta-bg:    #E7E5FD;  --area-violeta-fg:    #292361;
       --area-verdemar-bg:   #D5F0E6;  --area-verdemar-fg:   #05372C;
       --area-coral-bg:      #F8E3DB;  --area-coral-fg:      #4E1D0D;
+      --area-mandarina-bg:  #FBD9C2;  --area-mandarina-fg:  #5A2A0B;
+      --area-durazno-bg:    #F9E4D8;  --area-durazno-fg:    #55301D;
+      --area-jade-bg:       #D5E8DE;  --area-jade-fg:       #1B4433;
       --area-verde-bg:      #E1EFCF;  --area-verde-fg:      #1B3707;
     }
 
@@ -349,6 +352,126 @@
     :where(.dark) :is(.text-green-600, .text-emerald-600):not(:hover) { color: #7FD1AC; }
     :where(.dark) .text-amber-600:not(:hover) { color: #E6B54A; }
     .dark .dark\:text-neutral-600:not(:hover), .dark .dark\:text-neutral-700:not(:hover) { color: #8A806E; }
+
+
+    /* ── BLOQUES (2026-12-22): línea de tiempo de Semana, Mi día y Notas ──
+       Bordes rectos, bloques pegados, letra JetBrains Mono. Todo colgado de
+       .jv-bq: el resto de la app no cambia. */
+    .jv-bq { --bq-hueco: #E9E2D3; --bq-panel: #FFFDF8; --bq-tinta: #1A1813; --bq-suave: #5F5849; --bq-raya: #D8CEBB; --bq-oro: #E6B54A;
+      font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+    .dark .jv-bq { --bq-hueco: #1B1815; --bq-panel: #1F1B17; --bq-tinta: #F6EFE3; --bq-suave: #B5AB9B; --bq-raya: #3A342D; }
+    .jv-bq *, .jv-bq .font-serif { font-family: inherit !important; }
+    .jv-bq *:not(.animate-spin):not(input[type="checkbox"]) { border-radius: 0 !important; }
+    .jv-bq .bq-titulo { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .jv-bq h2 { font-size: 26px; line-height: 1.15; font-weight: 700; letter-spacing: -0.04em; }
+    .jv-bq .bq-titulo span, .jv-bq .bq-suave, .jv-bq .bq-noentran { font-size: 13px; color: var(--bq-suave); line-height: 1.5; }
+    .jv-bq .bq-noentran { margin-left: 58px; padding-top: 12px; }
+    .jv-bq h3.bq-sub { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+
+    .bq-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; max-width: 560px; }
+    .bq-dias button { min-height: 54px; background: var(--bq-panel); color: var(--bq-suave); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 13px; }
+    .bq-dias button b { font-size: 17px; font-weight: 600; line-height: 1.2; }
+    .bq-dias button[data-hoy] { box-shadow: inset 0 -3px 0 var(--bq-oro); color: var(--bq-tinta); }
+    .bq-dias button[aria-pressed="true"] { background: var(--bq-oro); color: #15130F; }
+
+    .bq-linea { display: flex; flex-direction: column; gap: 2px; }
+    .bq-fila { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 8px; }
+    .bq-hora { padding-top: 4px; font-size: 13px; line-height: 17px; text-align: right; white-space: nowrap; letter-spacing: -0.04em; color: var(--bq-suave); display: flex; flex-direction: column; }
+    .bq-hora b { font-weight: 500; color: var(--bq-tinta); }
+    .bq-caja { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .bq-cab { width: 100%; min-height: 42px; padding: 9px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 2px; }
+    .bq-nom { font-size: 14px; line-height: 1.35; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; max-width: 100%; }
+    .bq-nom svg { display: inline; vertical-align: -2px; margin-right: 5px; }
+    .bq-cruce { font-size: 13px; line-height: 1.3; }
+    .bq-listo .bq-cab { opacity: .62; }
+    .bq-ahora { outline: 2px solid var(--bq-tinta); outline-offset: -2px; }
+    .bq-sobre { outline: 3px solid var(--bq-oro); outline-offset: -3px; }
+    .bq-cuerpo { padding: 3px 12px 5px; color: var(--bq-tinta); }
+    .bq-detalle { font-size: 13px; line-height: 1.45; color: var(--bq-suave); padding: 7px 0 3px; }
+    .bq-tarea { display: flex; align-items: center; min-width: 0; color: var(--bq-tinta); }
+    .bq-tarea > button:first-child { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 7px 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; text-align: left; font-size: 13.5px; line-height: 1.4; }
+    .bq-tarea span { overflow-wrap: anywhere; }
+    .bq-casilla { display: inline-flex; align-items: center; justify-content: center; border: 1.6px solid; flex-shrink: 0; }
+    .bq-hecha { text-decoration: line-through; opacity: .6; }
+    .bq-nota { padding: 9px 0 5px; font-size: 13px; line-height: 1.4; color: var(--bq-suave); }
+    .bq-nota.bq-chico { padding: 5px 8px 0; font-size: 12px; line-height: 16px; }
+    .bq-x { width: 44px; height: 44px; margin-right: -12px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--bq-suave); }
+    .bq-link { font-size: 13px; text-decoration: underline; padding: 8px; }
+    .bq-campo { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: center; }
+    .jv-bq .bq-campo input { min-height: 44px; width: 100%; background: transparent; outline: none; font-size: 16px; color: var(--bq-tinta); }
+    .jv-bq input::placeholder { color: var(--bq-suave); opacity: 1; }
+    .bq-campo:focus-within { box-shadow: inset 0 -2px 0 var(--bq-oro); }
+    .bq-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 0 6px; }
+    .bq-acciones > button, .bq-acciones > a { min-height: 38px; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--bq-tinta); border: 1px solid var(--bq-raya); }
+    .bq-acciones > button[aria-pressed="true"] { background: var(--bq-tinta); color: var(--bq-panel); }
+    .bq-hueco { background: var(--bq-hueco); color: var(--bq-suave); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+    .bq-agregar { width: 100%; min-height: 48px; background: var(--bq-panel); color: var(--bq-tinta); font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+    .bq-foco { padding: 18px 16px; text-align: center; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    .bq-foco h3 { font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -0.04em; text-wrap: balance; overflow-wrap: anywhere; }
+    .bq-avance { height: 6px; margin-top: 12px; background: rgba(128, 120, 105, .45); overflow: hidden; }
+    .bq-avance i { display: block; height: 100%; background: currentColor; transform-origin: left; }
+    .bq-puntas { display: flex; justify-content: space-between; }
+    .bq-pendiente { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.4; color: var(--bq-tinta); }
+    .bq-pie { display: flex; flex-wrap: wrap; gap: 8px; }
+    .bq-pie button { min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600; border: 1px solid var(--bq-raya); color: var(--bq-tinta); }
+    .bq-pie .bq-primario { background: var(--bq-oro); color: #15130F; border-color: var(--bq-oro); }
+    .bq-pie .bq-primario:disabled { opacity: .45; }
+    .bq-suelta { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--bq-raya); font-size: 13.5px; line-height: 1.4; }
+    .bq-suelta small { display: block; font-size: 13px; color: var(--bq-suave); }
+    .bq-suelta > button { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+    .bq-suelta > button.bq-poner { min-width: 74px; padding: 0 10px; font-size: 13px; font-weight: 600; border: 1px solid var(--bq-raya); }
+    .bq-aviso { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bq-panel); padding: 4px 4px 4px 14px; font-size: 13px; line-height: 1.4; }
+    .bq-aviso button { min-height: 44px; padding: 0 12px; font-weight: 600; text-decoration: underline; }
+
+    .bq-panel { background: var(--bq-panel); padding: 14px; display: flex; flex-direction: column; gap: 16px; }
+    .jv-bq div:has(> .bq-panel) { scroll-margin: 70px 0 110px; }
+    .bq-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+    .bq-dos button { min-height: 76px; padding: 10px 12px; background: var(--bq-hueco); color: var(--bq-tinta); text-align: left; display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 13px; line-height: 1.35; }
+    .bq-dos button b { font-size: 14px; font-weight: 600; }
+    .bq-dos.bq-bajo button { min-height: 48px; text-align: center; align-items: center; }
+    .bq-dos button[aria-pressed="true"] { background: var(--bq-oro); color: #15130F; }
+    .bq-campo-form { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .bq-campo-form > span { font-size: 13px; font-weight: 600; }
+    .jv-bq .bq-campo-form input[type="text"], .jv-bq .bq-campo-form input[type="time"], .jv-bq .bq-campo-form select, .jv-bq .bq-durlibre { min-height: 48px; width: 100%; padding: 0 12px; background: transparent; border: 1px solid var(--bq-raya); font-size: 16px; color: var(--bq-tinta); }
+    .dark .jv-bq .bq-campo-form select option { background: #1F1B17; }
+    .bq-tres { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .bq-opciones { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow-y: auto; }
+    .bq-opciones button { min-height: 46px; flex-shrink: 0; padding: 6px 12px; background: var(--bq-hueco); color: var(--bq-tinta); display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 6px; align-items: center; text-align: left; font-size: 13px; }
+
+    .bq-plegado > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; background: var(--bq-panel); font-size: 13px; font-weight: 600; list-style: none; }
+    .bq-plegado > summary::-webkit-details-marker { display: none; }
+    .bq-plegado > summary::after { content: "Ver"; font-weight: 500; text-decoration: underline; }
+    .bq-plegado[open] > summary::after { content: "Ocultar"; }
+    .bq-scroll { overflow-x: auto; }
+    .bq-dia { min-height: 38px; padding: 8px 6px; margin-bottom: 2px; background: var(--bq-panel); font-size: 13px; font-weight: 600; text-align: center; color: var(--bq-tinta); }
+    .bq-dia[data-hoy] { background: var(--bq-oro); color: #15130F; }
+    .bq-tododia { display: block; margin-top: 4px; padding: 1px 4px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bq-escala { position: absolute; right: 4px; font-size: 13px; line-height: 16px; letter-spacing: -0.04em; color: var(--bq-suave); }
+    .bq-col { position: relative; background: var(--bq-hueco); cursor: copy; min-width: 0; }
+    .bq-abs { position: absolute; cursor: default; }
+    .bq-estirando { z-index: 5; box-shadow: 0 0 0 2px var(--bq-tinta); }
+    .bq-cab.bq-chico { min-height: 0; padding: 3px 6px; }
+    .bq-cab.bq-chico .bq-nom { font-size: 12.5px; line-height: 17px; font-weight: 700; letter-spacing: -0.03em; }
+    .bq-cab.bq-chico i { font-style: normal; font-weight: 400; }
+    .bq-tarea.bq-chico { padding: 0 8px; }
+    .bq-tarea.bq-chico > button:first-child { min-height: 0; padding: 5px 0 0; gap: 7px; font-size: 12px; line-height: 16px; align-items: start; }
+    .bq-tarea.bq-chico .bq-casilla { margin-top: 1px; }
+    .bq-campo.bq-chico { grid-template-columns: 14px minmax(0, 1fr); gap: 7px; margin: 0 8px; }
+    .jv-bq .bq-campo.bq-chico input { min-height: 28px; font-size: 13px !important; }
+    .bq-acciones.bq-chico { padding: 6px 8px; gap: 4px; flex-wrap: nowrap; }
+    .bq-acciones.bq-chico > button, .bq-acciones.bq-chico > a { min-height: 28px; padding: 0 7px; font-size: 12px; white-space: nowrap; }
+    .bq-tirador { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; cursor: ns-resize; touch-action: none; background: rgba(0, 0, 0, .35); }
+    .jv-bq button:focus-visible, .jv-bq a:focus-visible { outline: 2px solid var(--bq-tinta); outline-offset: -2px; }
+
+    .bq-area { margin-bottom: 2px; padding-bottom: 6px; color: var(--bq-tinta); }
+    .bq-area > .bq-cab { flex-direction: row; gap: 8px; }
+    .bq-area h4 { font-size: 13.5px; font-weight: 600; padding: 11px 12px 0; }
+    .bq-area h5 { font-size: 13px; font-weight: 600; padding: 8px 12px 0 24px; color: var(--bq-suave); }
+    .bq-reng { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 12px; font-size: 13.5px; line-height: 1.4; }
+    .bq-reng.bq-hondo, .bq-hondo .bq-campo { padding-left: 24px; }
+    .bq-reng > span { min-width: 0; overflow-wrap: anywhere; }
+    .bq-reng small { display: block; font-size: 13px; color: var(--bq-suave); }
 
     /* El panda flota abajo a la derecha: que nunca tape el final de una página */
     .jarvis-pad { padding-bottom: 96px !important; }
@@ -4167,7 +4290,7 @@ function useGCalVer() {
   return gcalVer;
 }
 
-function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: objetivosVistaProp, setObjetivos, onToggleRecurrente, onToggleSubRecurrente, checklists, setChecklists, weekDates, rutinaTick, asignarObjetivo, onEditarBloque, onAgregarBloque, esBloqueHecho, toggleBloqueHecho, taxonomia, cosasDeLaSemana, onDeshacerSemana, onTodoDia }) {
+function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: objetivosVistaProp, setObjetivos, weekDates, rutinaTick, asignarObjetivo, taxonomia, cosasDeLaSemana, onDeshacerSemana, api }) {
   // Misma regla que Obj. semanales y Semana: lo que quedó sin área o sección
   // vigente está archivado y no se muestra en el día.
   const vista = useMemo(
@@ -4182,13 +4305,12 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     return weekDates && weekDates[i] ? fechaISOde(weekDates[i]) : null;
   }, [selectedDay, weekDates]);
   const gcalVer = useGCalVer();
-  const agenda = useMemo(() => buildDayAgenda(selectedDay, vista, semKey, fechaSel, { gcal: true, conCumplidos: true }), [selectedDay, vista, rutinaTick, semKey, fechaSel, gcalVer]);
   const gcalTodoElDia = useMemo(
     () => (window.JarvisGCal ? window.JarvisGCal.eventosDe(fechaSel).filter((e) => e.todoElDia) : []),
     [fechaSel, gcalVer]
   );
-  const colorBloqueDia = (b) => (b.tipo === "gcal" ? (b.gcalColor || "#4285F4") : colorDeBloque(b.area));
-  const [addForm, setAddForm] = useState(false);
+  const [editaActual, setEditaActual] = useState(false);
+  const [assigningId, setAssigningId] = useState(null);
   const [editObjetivo, setEditObjetivo] = useState(null);
 
   // Mapas de autocompletado para el formulario completo de objetivos
@@ -4210,380 +4332,99 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     return map;
   }, [objetivos]);
 
-  const esHoy = selectedDay === currentDayKey(now);
-  const currentMin = now.getHours() * 60 + now.getMinutes();
+  const [agregar, setAgregar] = useState(null);      // { modo, hora, duracion }
+  const [verTodas, setVerTodas] = useState(false);
+  const [verAntes, setVerAntes] = useState(false);
+  const [aviso, setAviso] = useState(null);          // { texto, deshacer }
+  const refAgregar = useRef(null);
+  useEffect(() => { setAgregar(null); setAviso(null); setVerAntes(false); }, [selectedDay]);
+  useEffect(() => { if (agregar && refAgregar.current) refAgregar.current.scrollIntoView({ block: "nearest" }); }, [agregar]);
+  const abrirHueco = (h) => setAgregar({ modo: "tiempo", hora: bqHoraISO(h.desde), duracion: h.hasta - h.desde });
 
+  const hoyKey = currentDayKey(now);
+  const esHoy = selectedDay === hoyKey;
+  const minAhora = now.getHours() * 60 + now.getMinutes();
   const dayIdx = DIAS.findIndex((d) => d.key === selectedDay);
+  const hoyIdx = DIAS.findIndex((d) => d.key === hoyKey);
   const dateObj = weekDates[dayIdx];
 
-  const urgentesSinHorario = vista.filter(
-    (o) => o.prioridad === "urgente" && !o.completado && (!o.dia || o.dia === selectedDay) && !o.hora
-  );
-  // Todas las demás tareas del día con día asignado pero sin hora, agrupadas por subárea
-  const otrosSinHorario = pendientesDelDia(selectedDay, vista).filter((o) => o.prioridad !== "urgente");
-  const otrosGrupos = agruparPorSubarea(otrosSinHorario);
+  // Los siete días, para proponer en qué bloque va cada tarea suelta.
+  const semana = useMemo(() => DIAS.map((d) => api.agenda(d.key)), [vista, rutinaTick, gcalVer, hoyKey, semKey]);
+  const agenda = semana[dayIdx];
+  const linea = bqLinea(agenda);
+  const pasados = esHoy ? linea.filter((x) => x.fin <= minAhora) : [];
+  const actual = esHoy ? linea.filter((x) => !x.b.libre).find((x) => minAhora >= x.ini && minAhora < x.fin) : null;
+  const resto = esHoy ? linea.filter((x) => x.fin > minAhora && x !== actual) : linea;
+  const todas = linea.reduce((l, x) => l.concat(bqTareas(x.b).map((t) => bqHecha(api, x.b, t))), []);
 
-  function toggleChecklist(bloqueId, subId) {
-    // La clave NO incluye el día: la misma subtarea queda marcada en todos los
-    // días de la semana, y se destilda sola en el corte del domingo.
-    const key = `${bloqueId}-${subId}`;
-    setChecklists({ ...checklists, [key]: !checklists[key] });
-  }
-
-  function isChecked(bloqueId, subId) {
-    return !!checklists[`${bloqueId}-${subId}`];
-  }
-
-  // Las subtareas de un OBJETIVO semanal no viven en el mapa `checklists` sino
-  // en el objetivo mismo: es el único modo de que lo tildado acá se vea también
-  // en Obj. semanales y en Semana.
-  // `vista` incluye las recurrentes (que son objetivos sintéticos); `objetivos`
-  // sólo los semanales de verdad. Para LEER el tilde hay que mirar las dos.
-  function subDeObjetivo(bloque, subId) {
-    const o = (vista || []).find((x) => String(x.id) === String(bloque.objetivoId))
-      || (objetivos || []).find((x) => String(x.id) === String(bloque.objetivoId));
-    const st = ((o && o.subtareas) || []).find((x) => String(x.id) === String(subId));
-    return !!(st && st.hecha);
-  }
-  function toggleSubDeObjetivo(bloque, subId) {
-    // El tilde de una recurrente NO vive en `objetivos` (la recurrente es
-    // sintética, se rearma en cada render): vive en la recurrente misma y por
-    // período. Lo escribe App, igual que el tachado de la recurrente entera.
-    const o = (vista || []).find((x) => String(x.id) === String(bloque.objetivoId));
-    if (o && o.esRecurrente) {
-      if (onToggleSubRecurrente) onToggleSubRecurrente(o.id, subId);
-      return;
-    }
-    setObjetivos(objetivos.map((o) => (String(o.id) === String(bloque.objetivoId)
-      ? { ...o, subtareas: (o.subtareas || []).map((st) => (String(st.id) === String(subId) ? { ...st, hecha: !st.hecha } : st)) }
-      : o)));
-  }
-  const esObjetivoConId = (b) => b.tipo === "objetivo" && b.objetivoId != null;
-  const esTodoDia = (sid) => String(sid).indexOf("td-") === 0;
-  const bloqueIsChecked = (b, sid) => (esTodoDia(sid)
-    ? !!((b.subtareas || []).find((x) => x.id === sid) || {}).hecha
-    : esObjetivoConId(b) ? subDeObjetivo(b, sid) : isChecked(b.id, sid));
-  const bloqueToggleSub = (b, sid) => (esTodoDia(sid)
-    ? (onTodoDia && onTodoDia.toggle(fechaSel, b.id, sid))
-    : esObjetivoConId(b) ? toggleSubDeObjetivo(b, sid) : toggleChecklist(b.id, sid));
-
-  const [assigningId, setAssigningId] = useState(null);
-
-  function toggleObjetivoCompletado(id) {
-    setObjetivos(objetivos.map((o) => (o.id === id ? { ...o, completado: !o.completado, fecha_completado: !o.completado ? hoyISO() : null } : o)));
-  }
-
-  function toggleSinHorario(o) {
-    if (o.esRecurrente) { if (onToggleRecurrente) onToggleRecurrente(o.id); }
-    else { toggleObjetivoCompletado(o.id); }
-  }
-
-  // ── VALLE DE LA PAZ: tablero del día ──────────────────────────────────
-  // Todo sale de `agenda` (lo mismo que la lista de abajo): ninguna copia propia.
-  const bloquesDia = agenda
-    .map((b) => {
-      const ini = timeToMinutes(b.hora);
-      return { b, ini, fin: ini + (Number(b.duracion) || 0), hecho: esBloqueHecho ? !!esBloqueHecho(selectedDay, b.id) : false };
-    })
-    .sort((x, y) => x.ini - y.ini);
-  const bActual = esHoy ? bloquesDia.find((x) => currentMin >= x.ini && currentMin < x.fin) : null;
-  const bSiguiente = esHoy ? bloquesDia.find((x) => x.ini > currentMin) : bloquesDia[0];
-  const bFoco = bActual || bSiguiente || null;
-  const nHechos = bloquesDia.filter((x) => x.hecho).length;
-  const pctActual = bActual ? Math.min(100, Math.max(0, ((currentMin - bActual.ini) / Math.max(1, bActual.fin - bActual.ini)) * 100)) : 0;
-  const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-  // Franja: de la primera hora en punto a la última, con carriles si dos bloques se pisan.
-  const fMin = bloquesDia.length ? Math.floor(bloquesDia[0].ini / 60) * 60 : 0;
-  const fMax = bloquesDia.length ? Math.ceil(Math.max(...bloquesDia.map((x) => x.fin)) / 60) * 60 : 60;
-  const fSpan = Math.max(60, fMax - fMin);
-  const carriles = [];
-  const franja = bloquesDia.map((x) => {
-    let c = carriles.findIndex((finCarril) => finCarril <= x.ini);
-    if (c === -1) { c = carriles.length; carriles.push(0); }
-    carriles[c] = x.fin;
-    return { ...x, carril: c };
+  // Lo que quedó sin tildar en bloques que ya pasaron. Sólo lo que se anotó para
+  // hoy (to-do's y objetivos): el checklist fijo de la rutina no se persigue.
+  const quedaron = [];
+  pasados.forEach((x) => {
+    if (api.bloqueHecho(selectedDay, x.b.id) && !bqTareas(x.b).some((t) => t.propia || t.objetivoId != null)) return;
+    bqTareas(x.b).forEach((t) => { if ((t.propia || t.objetivoId != null) && !bqHecha(api, x.b, t)) quedaron.push({ x, t }); });
   });
-  const nCarriles = Math.max(1, carriles.length);
-  const marcasHora = [];
-  for (let m = fMin; m <= fMax; m += fSpan > 600 ? 120 : 60) marcasHora.push(m);
-  const RING = 2 * Math.PI * 34;
+  // A dónde pasa: el mismo bloque en el próximo día que lo tenga; si no, el
+  // primero de la misma área.
+  function proximo(b) {
+    const cand = (f) => { for (let k = dayIdx + 1; k < 7; k++) { const o = (semana[k] || []).find(f); if (o) return { k, b: o }; } return null; };
+    return cand((o) => idBase(o.id) === idBase(b.id)) || cand((o) => o.area === b.area && !o.libre);
+  }
+
+  // Tareas sin bloque: urgentes, las de este día sin hora, las que no tienen
+  // día y las que quedaron colgadas de un bloque que ese día ya no está.
+  const sueltas = useMemo(() => {
+    const deBloqueQueNoEsta = (o) => { const a = acoplesDe(o).filter((x) => x.dia === selectedDay); return a.length > 0 && !a.some((x) => (agenda || []).some((b) => idBase(b.id) === idBase(x.bloqueId))); };
+    const peso = (o) => (o.prioridad === "urgente" ? 0 : o.dia === selectedDay ? 1 : 2);
+    return vista.filter((o) => !o.completado && ((!o.hora && !acopleVigente(o) && (!o.dia || o.dia === selectedDay)) || deBloqueQueNoEsta(o)))
+      .sort((a, b) => peso(a) - peso(b));
+  }, [vista, selectedDay, agenda]);
+  function sugerir(o) {
+    if (o.esRecurrente) return null;
+    let mejor = null;
+    for (let k = Math.min(hoyIdx, dayIdx); k < 7; k++) {
+      (semana[k] || []).forEach((b) => {
+        if (!api.esDeRutina(b) || (k === hoyIdx && timeToMinutes(b.hora) + b.duracion <= minAhora)) return;
+        const nivel = nivelCoincidencia(b, o);
+        if (nivel >= 2 && (!mejor || nivel > mejor.nivel)) mejor = { nivel, dia: DIAS[k], b };
+      });
+    }
+    return mejor;
+  }
+  const muestra = verTodas ? sueltas : sueltas.slice(0, 6);
+
+  function editarObjetivo(id) {
+    const o = objetivos.find((x) => String(x.id) === String(id));
+    if (o) { setEditObjetivo(o); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  }
+  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, minAhora: esHoy ? minAhora : null, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
+  const colorActual = actual ? bqColor(actual.b) : null;
+  const tareasActual = actual ? bqTareas(actual.b) : [];
+  const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
 
   return (
-    <div className="space-y-5">
-      {/* Selector de día */}
-      <div className="grid grid-cols-7 gap-1 sm:gap-1.5 max-w-[560px] pb-1">
-        {DIAS.map((d, i) => {
-          const date = weekDates[i];
-          const isToday = d.key === currentDayKey(now);
-          const isSelected = d.key === selectedDay;
-          return (
-            <button
-              key={d.key}
-              onClick={() => setSelectedDay(d.key)}
-              className={`flex flex-col items-center justify-center px-0 py-2 rounded-xl transition-all min-w-0 min-h-[56px] ${
-                isSelected
-                  ? "bg-neutral-900 text-amber-500 dark:bg-amber-500 dark:text-neutral-950"
-                  : isToday
-                  ? "bg-white dark:bg-neutral-900 text-amber-700 dark:text-amber-400 ring-1 ring-amber-500/50"
-                  : "bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-400"
-              }`}
-            >
-              <span className="text-[11px] font-bold uppercase tracking-wide opacity-80">{d.es}</span>
-              <span className="font-serif text-xl font-extrabold leading-tight tabular-nums">{date.getDate()}</span>
-              
-            </button>
-          );
-        })}
+    <div className="jv-bq space-y-5">
+      <div className="bq-titulo">
+        <h2>{esHoy ? "Mi día" : DIAS[dayIdx].full + " " + dateObj.getDate()}</h2>
+        <span>{esHoy ? `${DIAS[dayIdx].full} ${dateObj.getDate()}, ${bqHora(minAhora)}` : dateObj.toLocaleDateString("es-AR", { month: "long" })}
+          {todas.length > 0 && ` · ${todas.filter(Boolean).length} de ${todas.length} ${todas.length === 1 ? "tarea" : "tareas"}`}</span>
       </div>
 
-      {/* Encabezado — VALLE DE LA PAZ */}
-      <div className="flex items-end justify-between flex-wrap gap-2">
-        <h2 className="font-serif text-4xl font-extrabold leading-none tracking-tight">
-          {DIAS[dayIdx].full} {dateObj.getDate()}
-          <span className="text-neutral-500 dark:text-neutral-400 text-xl font-semibold ml-2">
-            de {dateObj.toLocaleDateString("es-AR", { month: "long" })}
-          </span>
-        </h2>
-        {esHoy && (
-          <span className="text-sm font-semibold text-neutral-500 dark:text-neutral-400 tabular-nums">
-            Ahora {now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
-          </span>
-        )}
+      <div className="bq-dias">
+        {DIAS.map((d, i) => (
+          <button key={d.key} type="button" onClick={() => setSelectedDay(d.key)} aria-pressed={d.key === selectedDay} data-hoy={d.key === hoyKey ? "" : undefined} aria-label={d.full + " " + weekDates[i].getDate()}>
+            {d.es}<b>{weekDates[i].getDate()}</b>
+          </button>
+        ))}
       </div>
 
-      {/* Tablero: Ahora · Progreso · Urgentes · el día de un vistazo */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <section className="col-span-2 rounded-2xl p-5 sm:p-6 bg-jade-600 dark:bg-jade-500 text-white flex flex-col justify-between gap-4 min-h-[190px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest">
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              {esHoy ? (bActual ? "Ahora" : bSiguiente ? "Libre ahora · sigue" : "Día cumplido") : "Arranca"}
-            </span>
-            {bFoco && <span className="text-sm font-semibold tabular-nums">{hhmm(bFoco.ini)} – {hhmm(bFoco.fin)}</span>}
-          </div>
-          <div>
-            <div className="font-serif text-3xl sm:text-5xl font-extrabold leading-none tracking-tight break-words">
-              {bFoco ? bFoco.b.titulo : (agenda.length ? "Terminaste el día" : "Día libre")}
-            </div>
-            {bActual && (
-              <div className="flex items-center gap-3 mt-4">
-                <div className="flex-1 h-2.5 rounded-full bg-white/20 overflow-hidden">
-                  <div className="h-full rounded-full bg-amber-500" style={{ width: pctActual + "%" }} />
-                </div>
-                <span className="text-sm font-semibold tabular-nums shrink-0">quedan {bActual.fin - currentMin} min</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-3 flex-wrap mt-3">
-              <span className="text-sm opacity-90">
-                {bActual && bSiguiente ? `Sigue: ${bSiguiente.b.titulo} · ${hhmm(bSiguiente.ini)}` : bFoco ? (bFoco.b.tipo === "gcal" ? "Google Calendar" + (bFoco.b.calendario ? " · " + bFoco.b.calendario : "") : bFoco.b.area) : ""}
-              </span>
-              {bActual && toggleBloqueHecho && (
-                <button
-                  onClick={() => toggleBloqueHecho(selectedDay, bActual.b.id)}
-                  className={`inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl text-sm font-bold ${bActual.hecho ? "bg-white/15 text-white" : "bg-amber-500 text-neutral-950"}`}
-                >
-                  <Check size={16} strokeWidth={2.5} /> {bActual.hecho ? "Hecho" : "Marcar hecho"}
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-2xl p-5 bg-amber-500 text-neutral-950 flex flex-col justify-between gap-3">
-          <span className="text-xs font-bold uppercase tracking-widest">Progreso del día</span>
-          <div className="flex items-center gap-4">
-            <svg width="76" height="76" viewBox="0 0 84 84" aria-hidden="true" className="shrink-0 hidden sm:block">
-              <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(21,19,15,0.15)" strokeWidth="10" />
-              {nHechos > 0 && (
-                <circle cx="42" cy="42" r="34" fill="none" stroke="#15130F" strokeWidth="10" strokeLinecap="round"
-                  strokeDasharray={`${(RING * nHechos) / Math.max(1, agenda.length)} ${RING}`} transform="rotate(-90 42 42)" />
-              )}
-            </svg>
-            <div className="tabular-nums min-w-0">
-              <div className="font-serif text-3xl sm:text-4xl font-extrabold leading-none">{nHechos}/{agenda.length}</div>
-              <div className="text-sm font-semibold mt-1">bloques hechos</div>
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-2xl p-5 bg-laca-600 text-white flex flex-col justify-between gap-3">
-          <span className="text-xs font-bold uppercase tracking-widest">Urgentes</span>
-          <div className="tabular-nums">
-            <div className="font-serif text-6xl font-extrabold leading-none">{urgentesSinHorario.length}</div>
-            <div className="text-sm mt-1 opacity-90">{urgentesSinHorario.length ? "sin horario · tachalos abajo" : "nada urgente hoy"}</div>
-          </div>
-        </section>
-
-        {bloquesDia.length > 0 && (
-          <section className="col-span-2 lg:col-span-4 rounded-2xl p-5 bg-white dark:bg-neutral-900">
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <h3 className="font-serif text-xl font-bold">El día de un vistazo</h3>
-              <span className="text-xs text-neutral-500 dark:text-neutral-400 tabular-nums">{hhmm(fMin)} – {hhmm(fMax)}</span>
-            </div>
-            <div className="relative h-5">
-              {marcasHora.map((m, i) => (
-                <span key={m} className={`absolute top-0 -translate-x-1/2 text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums ${i % 2 ? "hidden sm:inline" : ""}`}
-                  style={{ left: ((m - fMin) / fSpan) * 100 + "%" }}>{Math.floor(m / 60)}h</span>
-              ))}
-            </div>
-            <div className="relative rounded-xl bg-neutral-100 dark:bg-neutral-800" style={{ height: nCarriles * 44 + 12 }}>
-              {franja.map((x) => {
-                const col = colorBloqueDia(x.b);
-                const esAhora = bActual && bActual.b.id === x.b.id;
-                return (
-                  <div
-                    key={x.b.id}
-                    title={`${hhmm(x.ini)} ${x.b.titulo}`}
-                    className={`absolute rounded-lg px-2 py-1 overflow-hidden ${esAhora ? "ring-2 ring-neutral-900 dark:ring-white" : ""}`}
-                    style={{
-                      left: `calc(${((x.ini - fMin) / fSpan) * 100}% + 2px)`,
-                      width: `calc(${((x.fin - x.ini) / fSpan) * 100}% - 4px)`,
-                      top: 6 + x.carril * 44, height: 38,
-                      background: col, color: tintaSobre(col), opacity: x.hecho ? 0.45 : 1,
-                    }}
-                  >
-                    {(x.fin - x.ini) / fSpan >= 0.08 && (
-                      <div className="hidden sm:block">
-                        <div className="text-[11px] font-bold leading-tight tabular-nums">{hhmm(x.ini)}</div>
-                        <div className="text-xs font-semibold leading-tight truncate">{x.b.titulo}</div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {esHoy && currentMin >= fMin && currentMin <= fMax && (
-                <div className="absolute -top-1 -bottom-1 w-0.5 bg-neutral-900 dark:bg-white" style={{ left: ((currentMin - fMin) / fSpan) * 100 + "%" }} />
-              )}
-            </div>
-          </section>
-        )}
-      </div>
-
-      {/* Lo que ocultaste ESTE día para esta semana. Sin este renglón, ocultar
-          una actividad la dejaba sin forma de volver: el bloque ya no está y
-          con él se fue el botón. */}
-      {(() => {
-        const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
-        if (!ocultas.length || !onDeshacerSemana) return null;
-        return (
-          <div className="rounded-xl border border-sky-300/60 dark:border-sky-900/60 bg-sky-50/50 dark:bg-sky-950/15 px-3 py-2 flex items-center gap-2 flex-wrap text-xs">
-            <span className="text-sky-700 dark:text-sky-300 font-medium">
-              {ocultas.length} actividad(es) que ocultaste esta semana:
-            </span>
-            {ocultas.map((c) => (
-              <button
-                key={c.bloqueId}
-                onClick={() => onDeshacerSemana(c.dia, c.bloqueId)}
-                title="Volver a mostrarla"
-                className="px-2 py-0.5 rounded border border-sky-400/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100/60 dark:hover:bg-sky-900/30"
-              >
-                {c.hora} {c.original || "—"} · Reponer
-              </button>
-            ))}
-          </div>
-        );
-      })()}
-
-      {/* Urgentes sin horario */}
-      {urgentesSinHorario.length > 0 && (
-        <div className="rounded-2xl border border-red-200/70 dark:border-red-900/40 bg-red-50 dark:bg-red-950/25 p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <Flame size={16} className="text-red-600 dark:text-red-400" />
-            <h3 className="font-medium text-sm text-red-900 dark:text-red-200">Urgentes sin horario fijo</h3>
-            <span className="text-xs text-red-600 dark:text-red-400">— tachá cuando los hagas</span>
-          </div>
-          <div className="space-y-1">
-            {urgentesSinHorario.map((o) => (
-              <div
-                key={o.id}
-                className="relative flex items-start gap-2.5 p-2 rounded-md hover:bg-red-100/50 dark:hover:bg-red-950/30"
-              >
-                <input
-                  type="checkbox"
-                  checked={o.completado || false}
-                  onChange={() => toggleSinHorario(o)}
-                  className="mt-1 w-4 h-4 accent-red-600 cursor-pointer shrink-0"
-                />
-                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleSinHorario(o)}>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <AreaIcon area={o.categoria} size={12} />
-                    <span className="text-[11px] font-medium" style={{ color: tintaTexto(getAreaColor(o.categoria)) }}>
-                      {o.categoria}
-                    </span>
-                    {o.seccion && (
-                      <>
-                        <span className="text-neutral-300">›</span>
-                        <span className="text-[11px] text-neutral-500">{o.seccion}</span>
-                      </>
-                    )}
-                    {o.subseccion && (
-                      <>
-                        <span className="text-neutral-300">›</span>
-                        <span className="text-[11px] text-neutral-500">{o.subseccion}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className={`text-sm ${o.completado ? "line-through text-neutral-400" : ""}`}>
-                    {o.tarea || o.subseccion}
-                  </div>
-                </div>
-                {/* Botón para asignar día/hora */}
-                {!o.esRecurrente && <button
-                  onClick={e => { e.stopPropagation(); setAssigningId(assigningId === o.id ? null : o.id); }}
-                  title="Asignar día y hora"
-                  className="mt-0.5 p-1 rounded text-neutral-300 hover:text-orange-500 dark:hover:text-orange-400 shrink-0"
-                >
-                  <CalendarPlus size={14} />
-                </button>}
-                {assigningId === o.id && (
-                  <AssignPopover
-                    objetivo={o}
-                    onAsignar={(dia, hora) => {
-                      asignarObjetivo(o.id, dia, hora);
-                      setAssigningId(null);
-                    }}
-                    onClose={() => setAssigningId(null)}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
+      {/* Lo que ocultaste ESTE día: sin este renglón no habría cómo traerlo de vuelta. */}
+      {ocultas.length > 0 && onDeshacerSemana && (
+        <div className="bq-pie" style={{ alignItems: "center" }}>
+          <span className="bq-suave">Ocultaste esta semana:</span>
+          {ocultas.map((c) => <button key={c.bloqueId} type="button" onClick={() => onDeshacerSemana(c.dia, c.bloqueId)}>{c.hora} {c.original || "—"} · Reponer</button>)}
         </div>
       )}
-
-      {/* Tareas del día sin horario (Obj. semanales + recurrentes), agrupadas por subárea */}
-      {otrosGrupos.length > 0 && (
-        <div className="rounded-2xl bg-white dark:bg-neutral-900 p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <ClipboardList size={15} className="text-neutral-500" />
-            <h3 className="font-medium text-sm">Tareas del día — sin horario fijo</h3>
-            <span className="text-xs text-neutral-400">agrupadas por subárea · tachá al hacerlas</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
-            {otrosGrupos.map((g) => (
-              <div key={g.subarea}>
-                <div className="flex items-center gap-1.5 mb-1">
-                  <AreaIcon area={g.area} size={12} />
-                  <span className="text-[11px] font-medium" style={{ color: tintaTexto(getAreaColor(g.area)) }}>{g.subarea}</span>
-                </div>
-                <div className="space-y-0.5">
-                  {g.items.map((o) => (
-                    <div key={o.id} className="flex items-start gap-2 p-1 rounded hover:bg-neutral-50 dark:hover:bg-neutral-900">
-                      <input type="checkbox" checked={o.completado || false} onChange={() => toggleSinHorario(o)} className="mt-0.5 w-3.5 h-3.5 cursor-pointer shrink-0" style={{ accentColor: getAreaColor(g.area) }} />
-                      <span className={`text-sm ${o.completado ? "line-through text-neutral-400" : "text-neutral-800 dark:text-neutral-200"}`} onClick={() => toggleSinHorario(o)}>
-                        {o.tarea || o.subseccion || o.seccion}
-                        {o.esRecurrente && <span className="ml-1.5 text-[9px] text-orange-500">recurrente</span>}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Edición completa de un objetivo (Área › Subárea › tarea › día › hora › repetición) */}
       {editObjetivo && (
         <ObjetivoForm
           inicial={editObjetivo}
@@ -4597,69 +4438,119 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
           subseccionesPorSeccion={subseccionesPorSeccion}
         />
       )}
-
-      {/* Google Calendar: los de todo el día y el estado de la lectura */}
       <GCalRenglonDia todoElDia={gcalTodoElDia} />
 
-      {/* Timeline */}
-      {agenda.length === 0 ? (
-        <div className="text-center py-10 text-neutral-400 text-sm">Día libre. Descansá.</div>
-      ) : (
-        <div className="space-y-2.5">
-          {agenda.map((b) => {
-            const inicio = timeToMinutes(b.hora);
-            const fin = inicio + b.duracion;
-            const esActual = esHoy && currentMin >= inicio && currentMin < fin;
-            const yaPaso = esHoy && currentMin >= fin;
-            // Gris apagado si el área quedó huérfana de la taxonomía (mismo
-            // criterio que Rutina y Semana, para que las tres vistas coincidan).
-            const color = colorBloqueDia(b);
+      {linea.length === 0 && <p className="bq-suave">Todavía no hay bloques este día.</p>}
 
-            return (
-              <BloqueTimeline
-                key={b.id}
-                bloque={b}
-                esActual={esActual}
-                yaPaso={yaPaso}
-                color={color}
-                isChecked={(sid) => bloqueIsChecked(b, sid)}
-                onToggleSub={(sid) => bloqueToggleSub(b, sid)}
-                hecho={esBloqueHecho ? esBloqueHecho(selectedDay, b.id) : false}
-                onToggleHecho={toggleBloqueHecho ? () => toggleBloqueHecho(selectedDay, b.id) : null}
-                onEditar={onEditarBloque && b.tipo !== "gcal" ? (cambios) => onEditarBloque(selectedDay, b.id, cambios) : null}
-                dayKey={selectedDay}
-                onEditarObjetivo={(objetivoId) => {
-                  const o = objetivos.find((x) => x.id === objetivoId);
-                  if (o) { setEditObjetivo(o); window.scrollTo({ top: 0, behavior: "smooth" }); }
-                }}
-              />
-            );
-          })}
+      <div className="bq-linea">
+        {actual && (
+          <section style={{ background: bqCuerpo(colorActual) }}>
+            <div className="bq-foco" style={{ background: colorActual, color: bqTinta(colorActual) }}>
+              <span>Ahora, hasta las {bqHora(actual.fin)}</span>
+              <h3>{bqNombre(actual.b)}</h3>
+              <div className="bq-avance"><i style={{ transform: `scaleX(${Math.min(1, (minAhora - actual.ini) / (actual.fin - actual.ini))})` }} /></div>
+              <div className="bq-puntas"><span>{bqHora(actual.ini)}</span><span>Queda {bqDur(actual.fin - minAhora)}</span></div>
+            </div>
+            <div className="bq-cuerpo" style={{ padding: "4px 16px 8px" }} key={actual.b.id}>
+              {(actual.b.descripcion || actual.b.lugar) && <BqDetalle b={actual.b} />}
+              <BqNotas x={actual} />
+              {tareasActual.map((t) => <BqFilaTarea key={t.clave} t={t} b={actual.b} dayKey={selectedDay} fecha={fechaSel} api={api} color={colorActual} />)}
+              <BqCampo nombre={bqNombre(actual.b)} color={colorActual} onAgregar={(l) => l.forEach((t) => api.todo.agregar(fechaSel, actual.b.id, t))} />
+              {editaActual ? (
+                <BloqueEditForm inicial={bqParaEditar(actual.b)} seccion={actual.b.subarea}
+                  esCustom={bloqueEsDeSemana(selectedDay, actual.b.id)} alcanceSemanal={!bloqueEsDeSemana(selectedDay, actual.b.id)}
+                  notifClave={bqClaveAviso(selectedDay, actual.b)} notifDia={selectedDay}
+                  onGuardar={(c) => { api.editarBloque(selectedDay, actual.b.id, c); setEditaActual(false); }}
+                  onOcultar={() => { api.editarBloque(selectedDay, actual.b.id, { oculto: true }); setEditaActual(false); }}
+                  onVolverARutina={actual.b.semanaEditado ? () => { api.volverARutina(selectedDay, actual.b.id); setEditaActual(false); } : null}
+                  onCancelar={() => setEditaActual(false)} />
+              ) : (
+                <BqAcciones b={actual.b} dayKey={selectedDay} api={api} hecho={api.bloqueHecho(selectedDay, actual.b.id)}
+                  onEditar={() => (actual.b.tipo === "objetivo" ? editarObjetivo(actual.b.objetivoId) : setEditaActual(true))} />
+              )}
+            </div>
+          </section>
+        )}
+        {!actual && esHoy && resto.length > 0 && <p className="bq-suave" style={{ paddingBottom: 8 }}>Libre ahora. Sigue a las {bqHora(resto[0].ini)}.</p>}
+        {!actual && esHoy && resto.length === 0 && linea.length > 0 && <p className="bq-suave">No quedan bloques por hoy.</p>}
+        <LineaBloques linea={resto} {...lineaProps} />
+      </div>
+      <BqNoEntran desplazados={agenda.desplazados} />
+
+      <div ref={refAgregar}>
+        {agregar
+          ? <AgregarPanel key={agregar.modo + agregar.hora} dayKey={selectedDay} api={api} inicial={agregar} onCerrar={() => setAgregar(null)} />
+          : <button type="button" className="bq-agregar" onClick={() => setAgregar({ modo: "tarea" })}><Plus size={16} /> Agregar</button>}
+      </div>
+
+      {aviso && <div className="bq-aviso" role="status"><span>{aviso.texto}</span><button type="button" onClick={() => { aviso.deshacer(); setAviso(null); }}>Deshacer</button></div>}
+
+      {quedaron.length > 0 && (
+        <div>
+          <h3 className="bq-sub">Quedó sin hacer</h3>
+          <div className="bq-linea">
+            {quedaron.map(({ x, t }) => {
+              const c = bqColor(x.b), prox = t.propia ? proximo(x.b) : null;
+              return (
+                <section key={x.b.id + t.clave} style={{ background: bqCuerpo(c) }}>
+                  <div className="bq-cab" style={{ background: c, color: bqTinta(c) }}><span className="bq-nom">{bqNombre(x.b)}</span></div>
+                  <div className="bq-pendiente">
+                    <span>{t.titulo}</span>
+                    <div className="bq-pie">
+                      {prox && (
+                        <button type="button" className="bq-primario" onClick={() => {
+                          const f2 = api.fechaDe(DIAS[prox.k].key);
+                          api.todo.pasar(fechaSel, x.b.id, t.sid, f2, prox.b.id);
+                          setAviso({ texto: `Pasó a ${bqNombre(prox.b)}, ${DIAS[prox.k].full.toLowerCase()} ${bqHora(timeToMinutes(prox.b.hora))}`, deshacer: () => api.todo.pasar(f2, prox.b.id, t.sid, fechaSel, x.b.id) });
+                        }}>{prox.k === dayIdx + 1 ? "Pasar a mañana" : "Pasar al " + DIAS[prox.k].full.toLowerCase()}</button>
+                      )}
+                      <button type="button" onClick={() => bqTildar(api, selectedDay, x.b, t)}>Ya está hecho</button>
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* Agregar actividad al día */}
-      {onAgregarBloque && (
-        addForm ? (
-          <BloqueEditForm
-            inicial={{ hora: "12:00", duracion: 30, titulo: "", area: "Personal" }}
-            esCustom={false}
-            onGuardar={(c) => {
-              if (!c.titulo.trim()) { alert("Poné un título a la actividad"); return; }
-              onAgregarBloque(selectedDay, c);
-              setAddForm(false);
-            }}
-            onOcultar={null}
-            onCancelar={() => setAddForm(false)}
-          />
-        ) : (
-          <button
-            onClick={() => setAddForm(true)}
-            className="w-full py-2.5 rounded-xl border-2 border-dashed border-neutral-200 dark:border-neutral-800 text-sm text-neutral-400 hover:text-neutral-600 hover:border-neutral-300 dark:hover:border-neutral-700 flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Plus size={14} /> Agregar actividad al {DIAS[dayIdx].full.toLowerCase()}
+      {sueltas.length > 0 && (
+        <div>
+          <h3 className="bq-sub" style={{ marginBottom: 2 }}>Tareas sin bloque</h3>
+          <p className="bq-suave">Vienen de Objetivos semanales. “Poner” las cuelga del próximo bloque de su sección.</p>
+          {muestra.map((o) => {
+            const s = sugerir(o), c = colorDeBloque(o.categoria);
+            return (
+              <div key={o.id} className="bq-suelta">
+                <button type="button" aria-label={"Marcar hecho: " + itemTitulo(o)} onClick={() => api.toggleObjetivo(o.id)}><BqCasilla color={c} on={false} /></button>
+                <div>
+                  {o.prioridad === "urgente" && <b className="text-red-600 dark:text-red-400">Urgente. </b>}{itemTitulo(o) || o.tarea || o.subseccion || o.seccion}
+                  <small>{s ? `${bqNombre(s.b)}, ${s.dia.es.toLowerCase()} ${bqHora(timeToMinutes(s.b.hora))}` : [o.categoria, o.seccion].filter(Boolean).join(" › ")}</small>
+                </div>
+                {o.esRecurrente ? <span className="bq-suave">Recurrente</span> : s ? (
+                  <button type="button" className="bq-poner" onClick={() => {
+                    const antes = { dia: o.dia || null, hora: o.hora || null, duracion: o.duracion || null, acople: o.acople || null, acoples: o.acoples || null };
+                    api.ponerEnBloque(o.id, s.dia.key, s.b);
+                    setAviso({ texto: `“${itemTitulo(o)}” quedó en ${bqNombre(s.b)}, ${s.dia.full.toLowerCase()}`, deshacer: () => api.cambiarObjetivo(o.id, antes) });
+                  }}>Poner</button>
+                ) : <button type="button" className="bq-poner" onClick={() => setAssigningId(assigningId === o.id ? null : o.id)}>Elegir</button>}
+                {assigningId === o.id && (
+                  <AssignPopover objetivo={o} onAsignar={(dia, hora) => { asignarObjetivo(o.id, dia, hora); setAssigningId(null); }} onClose={() => setAssigningId(null)} />
+                )}
+              </div>
+            );
+          })}
+          {sueltas.length > 6 && <button type="button" className="bq-agregar" style={{ marginTop: 8 }} onClick={() => setVerTodas(!verTodas)}>{verTodas ? "Ver menos" : `Ver las ${sueltas.length}`}</button>}
+        </div>
+      )}
+
+      {pasados.length > 0 && (
+        <div className="space-y-2">
+          <button type="button" className="bq-agregar" style={{ justifyContent: "space-between", padding: "0 14px" }} aria-expanded={verAntes} onClick={() => setVerAntes(!verAntes)}>
+            <span>Más temprano, {pasados.length} {pasados.length === 1 ? "bloque" : "bloques"}</span><span>{verAntes ? "Ocultar" : "Ver"}</span>
           </button>
-        )
+          {verAntes && <LineaBloques linea={pasados} {...lineaProps} />}
+        </div>
       )}
     </div>
   );
@@ -5146,253 +5037,512 @@ function GCalRenglonDia({ todoElDia }) {
   );
 }
 
-function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSub, hecho, onToggleHecho, onEditar, onEditarObjetivo, dayKey }) {
-  // Solo lo que nació en la semana se edita en firme; lo demás se concreta
-  // con alcance semanal y la rutina queda intacta.
-  const esDeSemana = bloque.tipo === "custom" && bloqueEsDeSemana(dayKey, bloque.id);
-  const violetTareas = bloque.subareas ? bloque.subareas.flatMap((sa) => sa.tareas || []) : [];
-  const tieneSubtareas = bloque.subtareas.length > 0 || (bloque.subareas && bloque.subareas.length > 0);
-  // La checklist de un objetivo semanal arranca desplegada: es lo que hay que ir
-  // tildando durante el bloque, no un detalle escondido.
-  const [expandido, setExpandido] = useState(
-    esActual
-    || (bloque.subareas && bloque.subareas.some(sa => (sa.tareas||[]).length > 0))
-    || (bloque.tipo === "objetivo" && (bloque.subtareas || []).length > 0)
-  );
-  const [editando, setEditando] = useState(false);
-  const totalSubtareas = bloque.subtareas.length + violetTareas.length;
-  const hechas = bloque.subtareas.filter((s) => isChecked(s.id)).length + violetTareas.filter((t) => isChecked(t.id)).length;
-  const todasHechas = tieneSubtareas && totalSubtareas > 0 && hechas === totalSubtareas;
-  // Tachado = HECHO. Lo que sólo ya pasó se atenúa: antes las dos cosas se veían
-  // iguales y no se sabía qué había quedado sin hacer.
-  const tachado = todasHechas || !!hecho;
+// ============================================================================
+// BLOQUES — la línea de tiempo (2026-12-22)
+// ----------------------------------------------------------------------------
+// Decisión de Martín: el día es una línea vertical continua de BLOQUES. Un
+// bloque es nombre + color del área, nada más; adentro va el checklist de lo que
+// se hace en ese momento. Los bloques vienen de la rutina o del día a día
+// (evento, objetivo con hora, Google Calendar, actividad de la semana) y a
+// cualquiera se le cuelgan tareas.
+//
+// Lo comparten Semana, Mi día y Notas › Mi día: un solo dibujo, un solo dato.
+// Acá NO se calcula la agenda (eso es buildDayAgenda, que también usa el
+// cerebro) ni se guarda nada: se lee la agenda y se escribe con `api`.
+// Nunca se dibuja un bloque adentro de otro: van uno debajo del otro y el cruce
+// se avisa con palabras.
+// ============================================================================
+const bqOscuro = () => document.documentElement.classList.contains("dark");
+const bqHora = (m) => Math.floor(m / 60) % 24 + ":" + String(m % 60).padStart(2, "0");
+const bqHoraISO = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const bqDur = (m) => (m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) : ""));
+const bqColor = (b) => (b.tipo === "gcal" ? (b.gcalColor || "#4285F4") : colorDeBloque(b.area));
+// Tinta sobre el color del bloque: la que más contrasta, no la que cae por brillo.
+function bqTinta(hex) {
+  const m = /^#([0-9a-f]{6})/i.exec(String(hex || ""));
+  if (!m) return "#15130F";
+  const l = [0, 2, 4].map((i) => { const q = parseInt(m[1].slice(i, i + 2), 16) / 255; return q <= 0.03928 ? q / 12.92 : Math.pow((q + 0.055) / 1.055, 2.4); });
+  const y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+  return 1.05 / (y + 0.05) > (y + 0.05) / 0.056 ? "#FFFDF8" : "#15130F";
+}
+// El color del área, apenas insinuado sobre el fondo del tema: el cuerpo del bloque.
+function bqCuerpo(hex) {
+  const m = /^#([0-9a-f]{6})/i.exec(String(hex || ""));
+  const osc = bqOscuro(), base = osc ? [18, 16, 14] : [255, 253, 248], p = osc ? 0.17 : 0.16;
+  if (!m) return osc ? "#1F1B17" : "#F4EFE4";
+  const c = [0, 2, 4].map((i, k) => Math.round(parseInt(m[1].slice(i, i + 2), 16) * p + base[k] * (1 - p)));
+  return "#" + c.map((q) => q.toString(16).padStart(2, "0")).join("");
+}
+// El bloque conserva SU nombre aunque tenga objetivos acoplados: esos son tareas.
+const bqNombre = (b) => ((b.objetivosAcoplados || []).length ? b.acopladoDe : b.titulo) || b.titulo || b.subarea || "Actividad";
 
-  if (editando && onEditar) {
+// Tareas de un bloque, en orden: objetivos semanales acoplados (con sus
+// subtareas debajo) y después el checklist propio, el de la rutina y los to-do's.
+function bqTareas(b) {
+  const out = [], subs = b.subtareas || [];
+  const vistos = {};
+  (b.objetivosAcoplados || []).concat(b.acopladosHechos || []).forEach((oa) => {
+    if (vistos[oa.id]) return;
+    vistos[oa.id] = true;
+    out.push({ clave: "oa-" + oa.id, objetivoId: oa.id, titulo: oa.titulo, urgente: oa.prioridad === "urgente" });
+    subs.filter((s) => s.deObjetivo === oa.id).forEach((s) => out.push({ clave: "os-" + oa.id + "-" + s.id, sid: s.id, titulo: s.titulo, nivel: 1 }));
+  });
+  subs.filter((s) => !s.deObjetivo).forEach((s) => out.push({ clave: "st-" + s.id, sid: s.id, titulo: s.titulo, link: s.link, c: s.c, propia: !!s.deDia }));
+  (b.subareas || []).forEach((sa) => (sa.tareas || []).forEach((t) => out.push({ clave: "sa-" + t.id, sid: t.id, titulo: t.titulo })));
+  return out;
+}
+const bqHecha = (api, b, t) => (t.objetivoId != null ? api.objetivoHecho(t.objetivoId) : api.hecha(b, t.sid));
+const bqTildar = (api, dayKey, b, t) => (t.objetivoId != null ? api.toggleObjetivo(t.objetivoId) : api.toggle(dayKey, b, t.sid));
+
+// Agenda → línea: en orden, con los huecos libres y los cruces dichos en palabras.
+function bqLinea(agenda) {
+  const orden = (agenda || []).filter((b) => b.hora && (b.duracion || 0) > 0)
+    .map((b) => { const ini = timeToMinutes(b.hora); return { b, ini, fin: ini + Number(b.duracion) }; })
+    .sort((x, y) => x.ini - y.ini || y.fin - x.fin);
+  // Lo marcado "Disponible" en Google no ocupa lugar: es un renglón adentro del
+  // bloque donde cae, y sólo si no cae en ninguno se dibuja aparte.
+  const firmes = orden.filter((x) => !x.b.libre).map((x) => ({ ...x, notas: [] })), sueltos = [];
+  orden.filter((x) => x.b.libre).forEach((x) => {
+    const en = firmes.find((f) => x.ini >= f.ini && x.ini < f.fin);
+    if (en) en.notas.push(x); else sueltos.push({ ...x, notas: [] });
+  });
+  let fin = null, ult = null;
+  return firmes.concat(sueltos).sort((x, y) => x.ini - y.ini || y.fin - x.fin).map((x) => {
+    const r = { ...x, hueco: null, cruce: "" };
+    if (x.b.libre) return r;
+    if (fin != null && x.ini - fin >= 10) r.hueco = { desde: fin, hasta: x.ini };
+    if (ult && x.ini < fin) {
+      const con = bqNombre(ult.b);
+      r.cruce = x.fin <= fin ? "Durante " + con : `Se cruza ${fin - x.ini} min con ${con}`;
+    }
+    if (fin == null || x.fin > fin) { fin = x.fin; ult = x; }
+    return r;
+  });
+}
+const bqAlto = (min) => Math.max(42, Math.min(130, Math.round(min * 0.72)));
+
+// Renglón para escribir la lista: Enter agrega y sigue; pegar varias líneas = varias tareas.
+function BqCampo({ onAgregar, nombre, color, enfocar, placeholder, inputRef, chico }) {
+  const [v, setV] = useState("");
+  const ref = useRef(null);
+  useEffect(() => { if (enfocar && ref.current) ref.current.focus({ preventScroll: true }); }, []);
+  const limpiar = (t) => t.replace(/^\s*(?:[-*•☐☑✓]|\d+[.)])\s+/, "").trim();
+  function sumar(textos) {
+    const l = textos.map(limpiar).filter(Boolean);
+    setV("");
+    if (l.length) onAgregar(l);
+  }
+  return (
+    <div className={"bq-campo" + (chico ? " bq-chico" : "")}>
+      <Plus size={chico ? 13 : 18} style={{ color: tintaTexto(color) }} />
+      <input ref={(el) => { ref.current = el; if (inputRef) inputRef(el); }} type="text" value={v} placeholder={placeholder || "Agregar tarea"}
+        aria-label={(placeholder || "Agregar tarea") + " en " + nombre} enterKeyHint="enter" autoCapitalize="sentences"
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (v.trim()) sumar([v]); } }}
+        onPaste={(e) => {
+          const t = (e.clipboardData && e.clipboardData.getData("text")) || "";
+          if (/\n/.test(t.trim())) { e.preventDefault(); sumar((v ? [v] : []).concat(t.split(/\r?\n/))); }
+        }}
+        onBlur={() => { if (v.trim()) sumar([v]); }} />
+    </div>
+  );
+}
+
+function BqCasilla({ on, color, size }) {
+  const n = size || 20;
+  return (
+    <span className="bq-casilla" aria-hidden="true"
+      style={{ width: n, height: n, borderColor: tintaTexto(color), background: on ? color : "transparent", color: on ? bqTinta(color) : "transparent" }}>
+      <Check size={n - 6} strokeWidth={3} />
+    </span>
+  );
+}
+
+function BqFilaTarea({ t, b, dayKey, fecha, api, color, chico }) {
+  const on = bqHecha(api, b, t);
+  return (
+    <div className={"bq-tarea" + (chico ? " bq-chico" : "")} style={t.nivel ? { paddingLeft: chico ? 14 : 24 } : undefined}>
+      <button type="button" aria-pressed={on} onClick={() => bqTildar(api, dayKey, b, t)}>
+        <BqCasilla on={on} color={color} size={chico ? 14 : 20} />
+        <span className={on ? "bq-hecha" : ""} style={t.c && !on ? { color: notaTinta(t.c, bqOscuro()) } : undefined}>{t.titulo}</span>
+      </button>
+      {t.link && <a href={t.link} target="_blank" rel="noreferrer" className="bq-link">Abrir</a>}
+      {t.propia && !chico && (
+        <button type="button" className="bq-x" aria-label={"Borrar " + t.titulo} onClick={() => api.todo.borrar(fecha, b.id, t.sid)}><X size={15} /></button>
+      )}
+    </div>
+  );
+}
+
+const BqNotas = ({ x, chico }) => (x.notas || []).map((n) => (
+  <div key={n.b.id} className={"bq-nota" + (chico ? " bq-chico" : "")}>{bqHora(n.ini)} {bqNombre(n.b)}</div>
+));
+
+// El marco de un bloque en la línea vertical: hora y duración a la izquierda,
+// franja de color con el nombre centrado y, si hay, el cuerpo con las tareas.
+function BqMarco({ x, alto, abierto, onCabecera, hecho, ahora, children, sobre }) {
+  const color = bqColor(x.b);
+  const muerta = x.b.tipo !== "gcal" && areaObsoleta(x.b.area);
+  return (
+    <div className="bq-fila">
+      <div className="bq-hora"><b>{bqHora(x.ini)}</b><span>{bqDur(x.fin - x.ini)}</span></div>
+      <section data-bloque-drop={x.b.id} className={"bq-caja" + (hecho ? " bq-listo" : "") + (ahora ? " bq-ahora" : "") + (sobre ? " bq-sobre" : "")}
+        style={{ background: children ? bqCuerpo(color) : color, minHeight: alto }}>
+        <button type="button" className="bq-cab" onClick={onCabecera} aria-expanded={!!abierto}
+          style={{ background: color, color: bqTinta(color), flex: children ? "0 0 auto" : "1 1 auto" }}>
+          <span className="bq-nom">{hecho && <Check size={14} strokeWidth={3} />}{bqNombre(x.b)}</span>
+          {x.cruce && <span className="bq-cruce">{x.cruce}</span>}
+          {muerta && <span className="bq-cruce">El área “{x.b.area}” ya no existe</span>}
+        </button>
+        {children || null}
+      </section>
+    </div>
+  );
+}
+
+function BqHueco({ desde, hasta, onAgregar }) {
+  const min = hasta - desde;
+  return (
+    <div className="bq-fila">
+      <div className="bq-hora"><span>{bqHora(desde)}</span></div>
+      <button type="button" className="bq-hueco" style={{ minHeight: bqAlto(min) }} onClick={onAgregar} aria-label={`Agregar un bloque a las ${bqHora(desde)}`}>
+        <span>{bqDur(min)} libres</span><Plus size={15} />
+      </button>
+    </div>
+  );
+}
+
+const bqClaveAviso = (dayKey, b) => (b.tipo === "evento" ? `evt::${b.eventoId}`
+  : b.tipo === "objetivo" && b.objetivoId != null ? `obj::${b.objetivoId}` : `${dayKey}::${b.id}`);
+
+// Lo que se puede hacer con el bloque entero. Sólo se ve al abrirlo.
+function BqAcciones({ b, dayKey, api, hecho, onEditar }) {
+  return (
+    <div className="bq-acciones">
+      <button type="button" onClick={() => api.toggleBloque(dayKey, b.id)} aria-pressed={hecho}>
+        <Check size={14} strokeWidth={2.5} /> {hecho ? "Hecho" : "Marcar hecho"}
+      </button>
+      {b.tipo === "gcal"
+        ? (b.link && <a href={b.link} target="_blank" rel="noopener noreferrer">Abrir en Google</a>)
+        : (
+          <>
+            {onEditar && <button type="button" onClick={onEditar}><Pencil size={13} /> Editar</button>}
+            <Campanita clave={bqClaveAviso(dayKey, b)} size={16}
+              datos={{ titulo: bqNombre(b), hora: b.hora, dia: dayKey, area: b.area, duracion: b.duracion, ...(b.tipo === "evento" ? { fecha: b.fecha } : {}) }} />
+          </>
+        )}
+    </div>
+  );
+}
+
+function BqDetalle({ b }) {
+  const partes = [b.tipo === "gcal" ? "Google Calendar" + (b.calendario ? " · " + b.calendario : "") : [b.area, b.seccion, b.subseccion].filter(Boolean).join(" › "), b.lugar].filter(Boolean);
+  return (
+    <div className="bq-detalle">
+      <div>{partes.join(" · ")}</div>
+      {b.descripcion && <div style={{ whiteSpace: "pre-line" }}>{b.descripcion}</div>}
+      {(b.corridaPor || []).length > 0 && <div>En la rutina es a las {b.horaRutina}, {bqDur(b.duracionRutina)}. Le dejó lugar a {b.corridaPor.join(", ")}.</div>}
+    </div>
+  );
+}
+
+// Lo que se edita es el bloque, no lo que tiene colgado: su nombre propio y su
+// checklist, sin los to-do's del día ni las subtareas de los objetivos.
+const bqParaEditar = (b) => ({ ...b, titulo: bqNombre(b), subtareas: (b.subtareas || []).filter((x) => !x.deDia && !x.deObjetivo) });
+
+// Un bloque de la línea (Semana en el celular y Mi día).
+function BloqueLinea({ x, dayKey, fecha, api, ahora, onEditarObjetivo }) {
+  const b = x.b;
+  const [abierto, setAbierto] = useState(false);
+  const [editando, setEditando] = useState(false);
+  const color = bqColor(b), tareas = bqTareas(b), hecho = api.bloqueHecho(dayKey, b.id);
+  if (editando) {
+    const deSemana = b.tipo === "custom" && bloqueEsDeSemana(dayKey, b.id);
     return (
-      <BloqueEditForm
-        inicial={bloque}
-        esCustom={esDeSemana}
-        notifClave={!dayKey ? null : bloque.tipo === "evento" ? `evt::${bloque.eventoId}` : bloque.tipo === "objetivo" ? `obj::${bloque.objetivoId}` : `${dayKey}::${bloque.id}`}
-        notifDia={dayKey}
-        alcanceSemanal={!esDeSemana}
-        onGuardar={(c) => { onEditar(c); setEditando(false); }}
-        onOcultar={() => { onEditar({ oculto: true }); setEditando(false); }}
-        onCancelar={() => setEditando(false)}
-      />
+      <BloqueEditForm inicial={bqParaEditar(b)} esCustom={deSemana} alcanceSemanal={!deSemana} seccion={b.subarea}
+        notifClave={bqClaveAviso(dayKey, b)} notifDia={dayKey}
+        onGuardar={(c) => { api.editarBloque(dayKey, b.id, c); setEditando(false); }}
+        onOcultar={() => { api.editarBloque(dayKey, b.id, { oculto: true }); setEditando(false); }}
+        onVolverARutina={b.semanaEditado ? () => { api.volverARutina(dayKey, b.id); setEditando(false); } : null}
+        onCancelar={() => setEditando(false)} />
     );
   }
-
+  const editar = b.tipo === "gcal" ? null
+    : b.tipo === "objetivo" && onEditarObjetivo ? () => onEditarObjetivo(b.objetivoId) : () => setEditando(true);
   return (
-    <div
-      className={`rounded-2xl transition-all ${
-        esActual
-          ? "ring-2 ring-jade-600 dark:ring-jade-300 bg-white dark:bg-neutral-900 shadow-sm"
-          : tachado
-          ? "bg-white/60 dark:bg-neutral-900/50 opacity-60"
-          : yaPaso
-          ? "bg-white/70 dark:bg-neutral-900/60 opacity-80"
-          : "bg-white dark:bg-neutral-900"
-      }`}
-    >
-      <div
-        onClick={() => tieneSubtareas && setExpandido(!expandido)}
-        className={`jarvis-bloque w-full p-3.5 text-left flex items-start gap-3 ${tieneSubtareas ? "cursor-pointer" : "cursor-default"}`}
-      >
-        <div className="w-1 self-stretch rounded-full shrink-0" style={{ background: color }} />
-
-        {onToggleHecho && (
-          <input
-            type="checkbox"
-            checked={!!hecho}
-            onClick={(e) => e.stopPropagation()}
-            onChange={onToggleHecho}
-            title="Tachar bloque (se resetea cada semana)"
-            className="self-center w-5 h-5 cursor-pointer shrink-0"
-            style={{ accentColor: color }}
-          />
-        )}
-
-        {/* ARRIBA: la hora a la izquierda y, al lado, el título — que es lo
-            que de verdad se lee. ABAJO: duración, área y contexto, en chico. */}
-        <div className="flex-1 min-w-0 self-center">
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <span className={`text-sm font-mono font-medium shrink-0 ${tachado ? "line-through" : ""}`} style={{ color: tintaTexto(color) }}>
-              {bloque.hora}
-            </span>
-            <span className={`font-medium leading-snug min-w-0 ${tachado ? "line-through text-neutral-400" : "text-neutral-900 dark:text-neutral-100"}`}>
-              {bloque.titulo}
-            </span>
-            {esActual && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-200 font-medium shrink-0">
-                AHORA
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[11px] text-neutral-500">
-            <span>{bloque.duracion} min</span>
-            <span className="text-neutral-300 dark:text-neutral-700">·</span>
-            {bloque.tipo === "gcal" ? (
-              <>
-                <Calendar size={11} />
-                <span className="text-neutral-400">Google Calendar{bloque.calendario ? " · " + bloque.calendario : ""}</span>
-                {bloque.lugar && (
-                  <>
-                    <span className="text-neutral-300 dark:text-neutral-700">·</span>
-                    <span className="truncate max-w-[220px]">{bloque.lugar}</span>
-                  </>
-                )}
-                {bloque.link && (
-                  <a href={bloque.link} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-                    className="underline hover:text-amber-600">Abrir</a>
-                )}
-              </>
-            ) : (
-              <>
-                <AreaIcon area={bloque.area} size={11} />
-                <span className="text-neutral-400">{bloque.area}</span>
-              </>
-            )}
-            {bloque.tipo === "objetivo" && (bloque.seccion || bloque.subseccion) && (
-              <>
-                <span className="text-neutral-300 dark:text-neutral-700">·</span>
-                <span>{bloque.seccion}{bloque.subseccion ? ` › ${bloque.subseccion}` : ""}</span>
-              </>
-            )}
-            {tieneSubtareas && (
-              <>
-                <span className="text-neutral-300 dark:text-neutral-700">·</span>
-                <span className={`flex items-center gap-1 ${todasHechas ? "text-green-600 font-medium" : ""}`}>
-                  {hechas}/{totalSubtareas} subtareas{todasHechas && " ✓"}
-                  <ChevronDown size={12} className={`transition-transform ${expandido ? "rotate-180" : ""}`} />
-                </span>
-              </>
-            )}
-          </div>
-          {/* La descripción se lee acá y en Obj. semanales; en Semana no entra. */}
-          {bloque.descripcion && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 whitespace-pre-line leading-snug">
-              {bloque.descripcion}
-            </p>
-          )}
+    <BqMarco x={x} alto={bqAlto(x.fin - x.ini)} abierto={abierto} hecho={hecho} ahora={ahora} onCabecera={() => setAbierto(!abierto)}>
+      {(tareas.length > 0 || x.notas.length > 0 || abierto) && (
+        <div className="bq-cuerpo">
+          {abierto && <BqDetalle b={b} />}
+          <BqNotas x={x} />
+          {tareas.map((t) => <BqFilaTarea key={t.clave} t={t} b={b} dayKey={dayKey} fecha={fecha} api={api} color={color} />)}
+          {abierto && <BqCampo enfocar nombre={bqNombre(b)} color={color} onAgregar={(l) => l.forEach((t) => api.todo.agregar(fecha, b.id, t))} />}
+          {abierto && <BqAcciones b={b} dayKey={dayKey} api={api} hecho={hecho} onEditar={editar} />}
         </div>
+      )}
+    </BqMarco>
+  );
+}
 
-        {bloque.tipo !== "gcal" && <Campanita
-          clave={bloque.tipo === "evento" ? `evt::${bloque.eventoId}`
-            : bloque.tipo === "objetivo" && bloque.objetivoId != null ? `obj::${bloque.objetivoId}`
-            : `${dayKey}::${bloque.id}`}
-          datos={{
-            titulo: bloque.titulo, hora: bloque.hora, dia: dayKey, area: bloque.area,
-            duracion: bloque.duracion,
-            ...(bloque.tipo === "evento" ? { fecha: bloque.fecha } : {}),
-          }}
-          className="self-center"
-        />}
+function LineaBloques({ linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
+  return (
+    <div className="bq-linea">
+      {linea.map((x, i) => (
+        <React.Fragment key={x.b.id}>
+          {x.hueco && i > 0 && <BqHueco desde={x.hueco.desde} hasta={x.hueco.hasta} onAgregar={() => onHueco(x.hueco)} />}
+          <BloqueLinea x={x} dayKey={dayKey} fecha={fecha} api={api} onEditarObjetivo={onEditarObjetivo}
+            ahora={minAhora != null && minAhora >= x.ini && minAhora < x.fin} />
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
 
-        {(onEditar || (bloque.tipo === "objetivo" && onEditarObjetivo)) && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              if (bloque.tipo === "objetivo" && onEditarObjetivo) onEditarObjetivo(bloque.objetivoId);
-              else setEditando(true);
-            }}
-            title={bloque.tipo === "objetivo"
-              ? "Editar objetivo completo (área, subárea, tarea, día, hora, repetición)"
-              : "Editar actividad (hora, duración, título, área, tareas)"}
-            className="self-center p-1 rounded text-neutral-300 hover:text-orange-500 dark:hover:text-orange-400 shrink-0"
-          >
-            <Pencil size={13} />
-          </button>
-        )}
+function BqNoEntran({ desplazados }) {
+  const t = (desplazados || []).filter((d) => d.estado === "tapada").map((d) => d.titulo);
+  return t.length ? <p className="bq-noentran">De la rutina, ese día no {t.length > 1 ? "entran" : "entra"}: {t.join(", ")}</p> : null;
+}
+
+// Qué le pasa al día si se agrega algo que ocupa [ini, ini+dur): la misma regla
+// que el paso 6.9 de buildDayAgenda, sólo para contarlo ANTES de guardar.
+function bqEfecto(agenda, ini, dur) {
+  const fin = ini + dur, tapa = [], corre = [], cruza = [];
+  (agenda || []).forEach((b) => {
+    if (b.libre || !b.hora) return;
+    const a = timeToMinutes(b.hora), z = a + (b.duracion || 30);
+    if (a >= fin || z <= ini) return;
+    const fijo = b.semanaEditado || b.mantener || b.tipo === "evento" || b.tipo === "gcal" || b.tipo === "objetivo"
+      || (b.tipo === "custom" && b.origenSemana) || (b.objetivosAcoplados || []).length;
+    if (fijo) { cruza.push(bqNombre(b)); return; }
+    const antes = Math.max(0, ini - a), desp = Math.max(0, z - fin);
+    if (Math.max(antes, desp) < 10) tapa.push(bqNombre(b));
+    else corre.push(bqNombre(b) + (antes >= desp ? ` queda de ${bqHora(a)} a ${bqHora(ini)}` : ` queda de ${bqHora(fin)} a ${bqHora(z)}`));
+  });
+  return [tapa.length ? `Ese día no ${tapa.length > 1 ? "entran" : "entra"} ${tapa.join(" ni ")}.` : "",
+    corre.length ? corre.join(". ") + "." : "", cruza.length ? `Se cruza con ${cruza.join(" y ")}.` : ""].filter(Boolean).join(" ") || "No pisa nada de tu día.";
+}
+
+// ── Agregar: ¿es una tarea o ocupa tiempo? ──────────────────────────────────
+function AgregarPanel({ dayKey, api, inicial, onCerrar }) {
+  const [modo, setModo] = useState((inicial && inicial.modo) || "tarea");
+  const [texto, setTexto] = useState("");
+  const [hora, setHora] = useState((inicial && inicial.hora) || "12:00");
+  const [dur, setDur] = useState((inicial && inicial.duracion) || 60);
+  const [area, setArea] = useState(((areasVivasLista()[0]) || {}).key || "Personal");
+  const [siempre, setSiempre] = useState(false);
+  const agenda = api.agenda(dayKey), linea = bqLinea(agenda), fecha = api.fechaDe(dayKey);
+  const [bloqueId, setBloqueId] = useState(((linea[0] || {}).b || {}).id || "");
+  const elegido = (linea.find((x) => x.b.id === bloqueId) || {}).b;
+  const puedeSiempre = !!elegido && api.esDeRutina(elegido);
+  const d = DIAS.find((x) => x.key === dayKey) || {};
+  const esTarea = modo === "tarea";
+  const listo = texto.trim() && (esTarea ? !!elegido : hora && dur > 0);
+  function guardar() {
+    if (!listo) return;
+    if (esTarea) {
+      if (siempre && puedeSiempre) api.fijarEnRutina(dayKey, elegido, texto.trim());
+      else api.todo.agregar(fecha, elegido.id, texto.trim());
+    } else api.agregarBloque(dayKey, { titulo: texto.trim(), hora, duracion: dur, area });
+    onCerrar();
+  }
+  return (
+    <div className="bq-panel">
+      <div className="bq-dos" role="group" aria-label="Qué querés agregar">
+        <button type="button" aria-pressed={esTarea} onClick={() => setModo("tarea")}><b>Es una tarea</b><span>Se tilda dentro de un bloque</span></button>
+        <button type="button" aria-pressed={!esTarea} onClick={() => setModo("tiempo")}><b>Ocupa tiempo</b><span>Es un bloque con duración</span></button>
       </div>
-
-      {tieneSubtareas && expandido && (
-        <div className="px-3.5 pb-3 pt-0 ml-4">
-          {/* Subtareas fijas (checklist estructural del bloque) */}
-          {bloque.subtareas.length > 0 && (
-            <div className="pl-4 border-l-2 space-y-1 mb-3" style={{ borderColor: `${color}40` }}>
-              {bloque.subtareas.map((s) => {
-                const checked = isChecked(s.id);
+      <label className="bq-campo-form"><span>{esTarea ? "Qué hay que hacer" : "Qué es"}</span>
+        <input type="text" autoFocus value={texto} onChange={(e) => setTexto(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardar(); }} />
+      </label>
+      {esTarea ? (
+        <>
+          <div className="bq-campo-form"><span>En qué bloque, {(d.full || "").toLowerCase()}</span>
+            <div className="bq-opciones">
+              {linea.length === 0 && <p className="bq-suave">Ese día no tiene bloques: elegí “Ocupa tiempo” para crear uno.</p>}
+              {linea.map((x) => {
+                const c = bqColor(x.b), si = x.b.id === bloqueId, n = bqTareas(x.b).length;
                 return (
-                  <label
-                    key={s.id}
-                    className="flex items-start gap-2 p-1.5 rounded hover:bg-neutral-50 dark:hover:bg-neutral-900 cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleSub(s.id)}
-                      className="mt-0.5 w-3.5 h-3.5"
-                      style={{ accentColor: color }}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className={`text-sm ${checked ? "line-through text-neutral-400" : "text-neutral-700 dark:text-neutral-200"}`}
-                        style={s.c && !checked ? { color: notaTinta(s.c, document.documentElement.classList.contains("dark")) } : undefined}>
-                        {s.titulo}
-                      </div>
-                      {s.link && (
-                        <a
-                          href={s.link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] text-orange-600 hover:underline mt-0.5 inline-flex items-center gap-0.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          Ver enlace <ChevronRight size={10} />
-                        </a>
-                      )}
-                    </div>
-                  </label>
+                  <button key={x.b.id} type="button" aria-pressed={si} onClick={() => setBloqueId(x.b.id)} style={si ? { background: c, color: bqTinta(c) } : undefined}>
+                    <span>{bqHora(x.ini)}</span><b>{bqNombre(x.b)}</b><span>{n ? n + (n > 1 ? " tareas" : " tarea") : ""}</span>
+                  </button>
                 );
               })}
             </div>
-          )}
-          {/* Subareas con tareas específicas (nivel 🟠 naranja / 🟣 violeta de Pendings) */}
-          {bloque.subareas && bloque.subareas.length > 0 && (
-            <div className="pl-4 border-l-2 space-y-2" style={{ borderColor: "#f9731640" }}>
-              {bloque.subareas.map((subarea, si) => (
-                <div key={si}>
-                  <div
-                    className="text-[11px] font-semibold uppercase tracking-wide mt-1.5 mb-0.5 flex items-center gap-1"
-                    style={{ color: "#ea580c" }}
-                  >
-                    <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: "#f97316", marginRight: 4 }} />
-                    {subarea.nombre}
-                  </div>
-                  {subarea.tareas && subarea.tareas.length > 0 ? (
-                    <div className="space-y-0.5 pl-1">
-                      {subarea.tareas.map((tarea) => {
-                        const checked = isChecked(tarea.id);
-                        return (
-                          <label
-                            key={tarea.id}
-                            className="flex items-start gap-2 p-1.5 rounded hover:bg-violet-50 dark:hover:bg-violet-950/20 cursor-pointer"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => onToggleSub(tarea.id)}
-                              className="mt-0.5 w-3.5 h-3.5"
-                              style={{ accentColor: "#7c3aed" }}
-                            />
-                            <span className={`text-sm ${checked ? "line-through text-neutral-400" : "text-violet-700 dark:text-violet-300 font-medium"}`}>
-                              {tarea.titulo}
-                              {tarea.dia_especifico && (
-                                <span className="ml-1.5 text-[10px] font-normal text-violet-400">({tarea.dia_especifico})</span>
-                              )}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-neutral-400 italic pl-2">Sin tareas específicas hoy</div>
-                  )}
-                </div>
-              ))}
+          </div>
+          {puedeSiempre && (
+            <div className="bq-campo-form"><span>Cuándo aparece</span>
+              <div className="bq-dos bq-bajo" role="group" aria-label="Cuándo aparece">
+                <button type="button" aria-pressed={!siempre} onClick={() => setSiempre(false)}><b>Sólo este {(d.full || "").toLowerCase()}</b></button>
+                <button type="button" aria-pressed={siempre} onClick={() => setSiempre(true)}><b>Siempre, en rutina</b></button>
+              </div>
             </div>
           )}
-        </div>
+        </>
+      ) : (
+        <>
+          <div className="bq-tres">
+            <label className="bq-campo-form"><span>Empieza, {(d.full || "").toLowerCase()}</span><input type="time" value={hora} onChange={(e) => setHora(e.target.value)} /></label>
+            <div className="bq-campo-form"><span>Dura</span><DuracionLibre value={dur} onChange={setDur} className="bq-durlibre" /></div>
+            <label className="bq-campo-form"><span>Área</span>
+              <select value={area} onChange={(e) => setArea(e.target.value)}>{areasVivasLista().map((a) => <option key={a.key} value={a.key}>{a.key}</option>)}</select>
+            </label>
+          </div>
+          <p className="bq-suave">{hora && dur > 0 ? bqEfecto(agenda, timeToMinutes(hora), dur) : ""}</p>
+        </>
       )}
+      <div className="bq-pie">
+        <button type="button" className="bq-primario" disabled={!listo} onClick={guardar}>Guardar</button>
+        <button type="button" onClick={onCerrar}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
+// ── La semana en la compu: siete líneas en paralelo ─────────────────────────
+// La escala es la misma en los siete días, pero no es pareja: cada hora se
+// estira lo justo para que entren el nombre y las tareas del bloque que más
+// lugar pide. Así nada se corta y las horas siguen alineadas entre días.
+const BQ_PASO = 5, BQ_BASE = 3.6;
+function bqRenglones(texto, n) {
+  let r = 1, usado = 0;
+  String(texto).split(/\s+/).forEach((p) => {
+    let largo = p.length;
+    if (usado && usado + 1 + largo > n) { r++; usado = 0; }
+    while (largo > n) { r++; largo -= n; }
+    usado += (usado ? 1 : 0) + largo;
+  });
+  return r;
+}
+// Un roce chico (hasta 15 min y menos de la mitad del bloque) se resuelve
+// arrancando apenas más abajo; un cruce de verdad va en dos columnas.
+function bqColumnas(linea, hIni) {
+  const items = [], grupos = [];
+  linea.forEach((x) => {
+    let g = grupos[grupos.length - 1];
+    if (!g || x.ini >= g.fin) { g = { fin: 0, cols: [], items: [] }; grupos.push(g); }
+    let ini = x.ini, col = g.cols.findIndex((f) => f <= x.ini);
+    if (col === -1) {
+      col = g.cols.findIndex((f) => f - x.ini <= 15 && (f - x.ini) * 2 < x.fin - x.ini);
+      if (col !== -1) ini = g.cols[col];
+    }
+    if (col === -1) { col = g.cols.length; g.cols.push(0); }
+    g.cols[col] = x.fin; g.fin = Math.max(g.fin, x.fin);
+    const it = { ...x, col, g, i0: Math.floor((ini - hIni) / BQ_PASO), i1: Math.min((24 * 60 - hIni) / BQ_PASO, Math.ceil((x.fin - hIni) / BQ_PASO)) };
+    if (it.i1 <= it.i0) it.i1 = it.i0 + 1;
+    items.push(it);
+  });
+  return items;
+}
+
+function GrillaBloques({ dias, horaIni, hoyKey, weekDates, api, editMode, arrastrando, soltarEn, onDia, onEditar, onCrear }) {
+  const caja = useRef(null);
+  const [ancho, setAncho] = useState(1100);
+  const [abre, setAbre] = useState("");
+  const [estira, setEstira] = useState(null);   // { clave, dur }
+  useEffect(() => {
+    if (!caja.current || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver((e) => setAncho(e[0].contentRect.width));
+    ro.observe(caja.current);
+    return () => ro.disconnect();
+  }, []);
+  const hIni = horaIni * 60, n = (24 * 60 - hIni) / BQ_PASO;
+  const wCol = (ancho - 46 - dias.length * 3) / dias.length;
+  const cols = dias.map((d) => bqColumnas(bqLinea(d.agenda), hIni));
+  const alto = Array(n).fill(BQ_BASE);
+  const pedidos = [];
+  cols.forEach((its, k) => its.forEach((it) => {
+    const w = wCol / it.g.cols.length, letras = Math.max(6, Math.floor((w - 14) / 7.4)), chicas = Math.max(4, Math.floor((w - 38) / 7.3));
+    const tareas = bqTareas(it.b), abierto = abre === dias[k].dia.key + "|" + it.b.id;
+    pedidos.push([it.i0, it.i1, 9 + 17 * bqRenglones((it.cruce ? "00:00 " : "00:00 ") + bqNombre(it.b), letras)
+      + tareas.reduce((s, t) => s + 5 + 16 * bqRenglones(t.titulo, chicas - (t.nivel ? 2 : 0)), 0) + (it.notas || []).reduce((s, x) => s + 5 + 16 * bqRenglones("00:00 " + bqNombre(x.b), chicas + 2), 0) + (tareas.length || it.notas.length ? 6 : 0) + (abierto ? 76 : 0) + 2]);
+  }));
+  pedidos.sort((a, b) => (a[1] - a[0]) - (b[1] - b[0])).forEach((p) => {
+    let s = 0;
+    for (let i = p[0]; i < p[1]; i++) s += alto[i];
+    if (s < p[2]) for (let i = p[0]; i < p[1]; i++) alto[i] += (p[2] - s) / (p[1] - p[0]);
+  });
+  const Y = [0];
+  alto.forEach((a, i) => Y.push(Y[i] + a));
+  const pasoEn = (y) => { let i = 0; while (i < n && Y[i + 1] <= y) i++; return i; };
+  const horaEn = (e) => {
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+    return Math.min(23 * 60 + 45, Math.floor((hIni + pasoEn(y) * BQ_PASO) / 15) * 15);
+  };
+  function estirar(e, dayKey, it) {
+    e.preventDefault(); e.stopPropagation();
+    const y0 = e.clientY, fondo = Y[it.i1], clave = dayKey + "|" + it.b.id, orig = it.fin - it.ini;
+    let dur = orig;
+    const mover = (ev) => {
+      dur = Math.max(BQ_PASO, orig + (pasoEn(Math.max(0, fondo + ev.clientY - y0) + 0.01) - it.i1) * BQ_PASO);
+      setEstira({ clave, dur, i0: it.i0 });
+    };
+    const fin = (ev) => {
+      ["pointermove", "pointerup", "pointercancel"].forEach((t, i) => document.removeEventListener(t, i ? fin : mover));
+      setEstira(null);
+      if (ev.type === "pointerup" && dur !== orig) api.editarBloque(dayKey, it.b.id, { duracion: dur });
+    };
+    document.addEventListener("pointermove", mover);
+    document.addEventListener("pointerup", fin);
+    document.addEventListener("pointercancel", fin);
+  }
+  const plantilla = { display: "grid", gridTemplateColumns: `46px repeat(${dias.length}, minmax(0, 1fr))`, columnGap: 3 };
+  return (
+    <div className="bq-scroll">
+      <div ref={caja} className="jarvis-grid" style={{ minWidth: 900 }}>
+        <div style={plantilla}>
+          <span />
+          {dias.map((d) => {
+            const f = weekDates[DIAS.findIndex((x) => x.key === d.dia.key)];
+            return (
+              <button key={d.dia.key} type="button" className="bq-dia" data-hoy={d.dia.key === hoyKey ? "" : undefined} title={"Abrir " + d.dia.full + " en Mi día"}
+                onClick={() => onDia(d.dia.key)} onDragOver={(e) => { if (arrastrando) e.preventDefault(); }} onDrop={(e) => soltarEn(e, d.dia.key, null)}>
+                {d.dia.full} {f ? f.getDate() : ""}
+                {d.gcalTodoElDia.map((e) => <span key={e.id} className="bq-tododia" style={{ background: e.color || "#4285F4", color: bqTinta(e.color || "#4285F4") }}>{e.titulo}</span>)}
+              </button>
+            );
+          })}
+        </div>
+        <div style={plantilla}>
+          <div style={{ position: "relative", height: Y[n] }}>
+            {Array.from({ length: 24 - horaIni }, (_, i) => <span key={i} className="bq-escala" style={{ top: Y[(i * 60) / BQ_PASO] + 3 }}>{horaIni + i}:00</span>)}
+          </div>
+          {dias.map((d, k) => (
+            <div key={d.dia.key} className="bq-col" style={{ height: Y[n] }} data-dia={d.dia.key} title="Tocá un hueco para agregar un bloque"
+              onClick={(e) => { if (e.target === e.currentTarget) onCrear(d.dia.key, bqHoraISO(horaEn(e))); }}
+              onDragOver={(e) => { if (arrastrando) e.preventDefault(); }} onDrop={(e) => soltarEn(e, d.dia.key, bqHoraISO(horaEn(e)))}>
+              {cols[k].map((it) => {
+                const b = it.b, clave = d.dia.key + "|" + b.id, abierto = abre === clave, color = bqColor(b), tareas = bqTareas(b);
+                const hecho = api.bloqueHecho(d.dia.key, b.id), cuerpo = tareas.length > 0 || it.notas.length > 0 || abierto, nc = it.g.cols.length, fecha = api.fechaDe(d.dia.key);
+                const est = estira && estira.clave === clave ? estira : null;
+                const fondoY = est ? Y[Math.min(n, it.i0 + Math.ceil(est.dur / BQ_PASO))] : Y[it.i1];
+                return (
+                  <section key={b.id} className={"bq-caja bq-abs" + (hecho ? " bq-listo" : "") + (est ? " bq-estirando" : "")}
+                    title={`${bqNombre(b)} · ${bqHora(it.ini)} a ${bqHora(it.fin)} (${bqDur(it.fin - it.ini)}) · ${b.area}${it.cruce ? "\n" + it.cruce : ""}`}
+                    style={{ top: Y[it.i0], height: Math.max(4, fondoY - Y[it.i0] - 2), left: `calc(${(it.col * 100) / nc}% + ${it.col ? 1 : 0}px)`, width: `calc(${100 / nc}% - ${it.col ? 1 : 0}px)`, background: cuerpo ? bqCuerpo(color) : color }}>
+                    <button type="button" className="bq-cab bq-chico" aria-expanded={abierto}
+                      onClick={() => { if (editMode && b.tipo === "gcal") { if (b.link) window.open(b.link, "_blank", "noopener"); } else if (editMode) onEditar(d.dia.key, b); else setAbre(abierto ? "" : clave); }}
+                      style={{ background: color, color: bqTinta(color), flex: cuerpo ? "0 0 auto" : "1 1 auto" }}>
+                      <span className="bq-nom">{hecho && <Check size={12} strokeWidth={3} />}<i>{bqHora(it.ini)}{est ? ` (${bqDur(est.dur)})` : ""}</i> {bqNombre(b)}</span>
+                    </button>
+                    <BqNotas x={it} chico />
+                    {tareas.map((t) => <BqFilaTarea key={t.clave} chico t={t} b={b} dayKey={d.dia.key} fecha={fecha} api={api} color={color} />)}
+                    {abierto && <BqCampo chico enfocar nombre={bqNombre(b)} color={color} onAgregar={(l) => l.forEach((t) => api.todo.agregar(fecha, b.id, t))} />}
+                    {abierto && (
+                      <div className="bq-acciones bq-chico">
+                        <button type="button" aria-pressed={hecho} title={hecho ? "Destildar el bloque" : "Marcar el bloque hecho"} aria-label={hecho ? "Destildar el bloque" : "Marcar el bloque hecho"} onClick={() => api.toggleBloque(d.dia.key, b.id)}><Check size={14} strokeWidth={2.5} /></button>
+                        {b.tipo !== "gcal" && <button type="button" title="Editar el bloque" aria-label="Editar el bloque" onClick={() => onEditar(d.dia.key, b)}><Pencil size={13} /></button>}
+                        {b.tipo === "gcal" && b.link && <a href={b.link} target="_blank" rel="noopener noreferrer">Google</a>}
+                        <button type="button" onClick={() => onDia(d.dia.key)}>Ver día</button>
+                      </div>
+                    )}
+                    {editMode && b.tipo !== "gcal" && <div className="bq-tirador" title="Arrastrá para cambiar la duración" onPointerDown={(e) => estirar(e, d.dia.key, it)} />}
+                  </section>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -5401,8 +5551,6 @@ function BloqueTimeline({ bloque, esActual, yaPaso, color, isChecked, onToggleSu
 // VISTA: SEMANA (panorámica)
 // ============================================================================
 
-// Resolución de la grilla semanal: una fila cada 5 minutos, de 5px de alto
-// (60px por hora). Cambiar SLOT_MIN acá reajusta grilla, rowSpans y resize.
 // ¿Pantalla de celular? Se escucha el cambio para que rotar el teléfono
 // reacomode la vista sin recargar.
 function useEsMobile(px = 767) {
@@ -5438,13 +5586,9 @@ function usePuntero() {
   return fino;
 }
 
-const SLOT_MIN = 5;
-const SLOT_PX = 5;
-
 const AREA_GCAL = "Google Calendar";
-const colorBloqueSemana = (b) => (b.tipo === "gcal" ? (b.gcalColor || "#4285F4") : colorDeSeccion(b.area, b.subarea));
 
-function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay, setTab, rutinaTick, onEditarBloque, onAgregarBloque, onVolverARutina, asignarObjetivo, setObjetivos, taxonomia, onReiniciarSemana, cuentaSemana, cosasDeLaSemana, onDeshacerSemana }) {
+function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay, setTab, rutinaTick, onEditarBloque, onVolverARutina, asignarObjetivo, setObjetivos, taxonomia, onReiniciarSemana, cuentaSemana, cosasDeLaSemana, onDeshacerSemana, api }) {
   // Lo archivado no vive acá: los objetivos cuya área o sección ya no existe
   // están en el Archivo de Obj. semanales y no deben seguir apareciendo en la
   // grilla ni en los checklists (era la fuga de objetivos viejos).
@@ -5459,8 +5603,9 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
   const [diaMobile, setDiaMobile] = useState(currentDay);
   const [editMode, setEditMode] = useState(false);
   const [editando, setEditando] = useState(null);   // { dayKey, bloque }
-  const [creando, setCreando] = useState(null);     // { dayKey, hora }
-  const [resizeInfo, setResizeInfo] = useState(null); // { dayKey, id, titulo, dur, origDur } — feedback en vivo
+  const [creando, setCreando] = useState(null);     // { dayKey, modo, hora, duracion }
+  const refCrear = useRef(null);
+  useEffect(() => { if (creando && refCrear.current) refCrear.current.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [creando]);
 
   // ── Filtro visual por área ────────────────────────────────────────────────
   // Las áreas salen de "I have a dream" (taxonomía viva), no de la lista
@@ -5505,40 +5650,6 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
     onDrop: (e) => dropEn(e, dayKey, hora),
   });
 
-  const durLabel = (d) => (d >= 60 ? `${Math.floor(d / 60)}h${d % 60 ? ` ${d % 60}'` : ""}` : `${d}'`);
-
-  // Arrastre del borde inferior de un bloque → cambia su duración en pasos de 5'
-  // Pointer Events en lugar de mouse: el mismo código sirve para el mouse de
-  // la PC y para el dedo en el celular (antes, con mousedown/mousemove, en el
-  // teléfono no se podía estirar ningún bloque).
-  function startResize(e, dayKey, bloque) {
-    e.preventDefault();
-    e.stopPropagation();
-    const startY = e.clientY;
-    const orig = bloque.duracion;
-    let cur = orig;
-    const onMove = (ev) => {
-      const delta = Math.round((ev.clientY - startY) / SLOT_PX) * SLOT_MIN;
-      cur = Math.max(SLOT_MIN, orig + delta);
-      // Se guarda también QUÉ bloque se está estirando: la grilla dibuja
-      // encima un fantasma del alto nuevo, para ver hasta dónde llega.
-      setResizeInfo({ dayKey, id: bloque.id, titulo: bloque.titulo, hora: bloque.hora, dur: cur, origDur: orig });
-    };
-    const onUp = () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
-      setResizeInfo(null);
-      if (cur !== orig && onEditarBloque) onEditarBloque(dayKey, bloque.id, { duracion: cur });
-    };
-    document.addEventListener("pointermove", onMove);
-    document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
-  }
-
-  // Franjas de 5 minutos desde 07:00 hasta 23:55. La rutina real no cae en
-  // múltiplos de 15 (07:45, 22:50, 23:05), así que la grilla tiene que ser
-  // suficientemente fina para ubicar cada actividad donde de verdad empieza.
   // Arranca a las 7, o antes si esa semana hay algo más temprano: lo de las 6:30
   // se dibujaba como si fuera a las 7 y tapaba lo que de verdad empezaba a las 7.
   const horaIni = useMemo(() => {
@@ -5549,104 +5660,35 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
     });
     return Math.max(0, Math.floor(min / 60));
   }, [objetivos, rutinaTick, semKey, weekDates]);
-  const slots = useMemo(() => {
-    const arr = [];
-    for (let h = horaIni; h <= 23; h++) {
-      for (let m = 0; m < 60; m += SLOT_MIN) {
-        arr.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
-      }
-    }
-    return arr;
-  }, [horaIni]);
-
   // Orden de días estilo Sheets: DOM, LUN, MAR, MIÉ, JUE, VIE, SÁB
   const ORDEN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const diasOrdenados = ORDEN.map((k) => DIAS.find((d) => d.key === k));
-  // Los que de verdad se dibujan en la grilla (todos, o solo uno en celular)
-  const diasEnGrilla = esMobile ? diasOrdenados.filter((d) => d.key === diaMobile) : diasOrdenados;
 
-  // La grilla avanza de 15 en 15, pero la rutina no: hay actividades a las 23:05
-  // o 22:50. Antes se buscaba la hora exacta en la grilla y, si no coincidía,
-  // el bloque no se dibujaba nunca. Ahora cada actividad se baja a la franja de
-  // 15' que la contiene, y se recorta al rango visible (07:00–23:45).
-  const slotIdxDe = useCallback((hora) => {
-    const m = timeToMinutes(hora || "07:00");
-    return Math.max(0, Math.min(slots.length - 1, Math.floor((m - horaIni * 60) / SLOT_MIN)));
-  }, [slots]);
-
-  // Para cada día: agenda + mapa {franja → bloque} + set de franjas "ocupadas" por bloques que empezaron antes
-  //
-  // OJO — invariante que hay que respetar sí o sí: una franja marcada en
-  // `ocupados` tiene que estar cubierta por el rowSpan de un bloque que se
-  // dibujó ANTES en esa misma columna. Si se rompe, la fila se saltea con
-  // `return null` y el bloque que arrancaba ahí desaparece de la grilla.
-  //
-  // La versión anterior ordenaba por duración (los largos primero) y dejaba que
-  // cada bloque pisara `dueno` de franjas ya asignadas. Con un bloque corto que
-  // arranca antes y se solapa con uno largo (Silencio 07:00 30' + algo de 2h a
-  // las 07:15), el corto re-marcaba 07:15 como ocupada y el largo no se
-  // renderizaba nunca: en Rutina figuraba y en Semana no. Ahora se recorre por
-  // hora de inicio y nadie sobreescribe franjas ajenas.
-  const diasData = useMemo(() => {
-    return diasOrdenados.map((d) => {
-      const iDia = DIAS.findIndex((x) => x.key === d.key);
-      const fechaDia = weekDates && weekDates[iDia] ? fechaISOde(weekDates[iDia]) : null;
-      const crudo = buildDayAgenda(d.key, objetivos, semKey, fechaDia, { gcal: true });
-      const desplazados = crudo.desplazados || [];
-      const agenda = crudo
-        .filter((b) => (b.duracion || 0) > 0)
-        .filter((b) => areaVisible(b.area));
-      const porInicio = {};
-      const ocupados = new Set();
-      const dueno = {};   // franja → bloque que manda en esa celda
-      // Por hora de arranque; a igual hora manda el objetivo semanal (jerarquía
-      // sobre la rutina) y después el más largo, que queda de contenedor y lista
-      // a los otros adentro como simultáneos.
-      const orden = agenda.slice().sort((a, b) => {
-        const c = timeToMinutes(a.hora) - timeToMinutes(b.hora);
-        if (c !== 0) return c;
-        const p = (b.prioritario ? 1 : 0) - (a.prioritario ? 1 : 0);
-        if (p !== 0) return p;
-        return (b.duracion || 0) - (a.duracion || 0);
-      });
-      orden.forEach((b) => {
-        const idx = slotIdxDe(b.hora);
-        const slot = slots[idx];
-        const owner = dueno[slot];
-        // Arranca dentro de un bloque ya dibujado → se lista como simultáneo.
-        if (owner) { owner.simultaneos.push(b); return; }
-        // Su franja de arranque está libre: es dueño. El alto visual se recorta
-        // en la primera franja que ya tenga dueño, así no se pisa con el que
-        // viene después. `duracion` queda intacta para el label y el resize.
-        const deseado = Math.max(1, Math.round((b.duracion || SLOT_MIN) / SLOT_MIN));
-        let cubre = 0;
-        while (cubre < deseado && idx + cubre < slots.length && !dueno[slots[idx + cubre]]) cubre++;
-        cubre = Math.max(1, cubre);
-        const nb = { ...b, slot, simultaneos: [], rowSpan: cubre, recortado: cubre < deseado };
-        porInicio[slot] = nb;
-        for (let i = idx; i < idx + cubre; i++) {
-          dueno[slots[i]] = nb;
-          if (i > idx) ocupados.add(slots[i]);
-        }
-      });
-      const gcalTodoElDia = window.JarvisGCal && areaVisible(AREA_GCAL)
-        ? window.JarvisGCal.eventosDe(fechaDia).filter((e) => e.todoElDia) : [];
-      return { dia: d, agenda, porInicio, ocupados, desplazados, gcalTodoElDia };
-    });
-  }, [objetivos, slots, rutinaTick, slotIdxDe, semKey, areaVisible, weekDates, gcalVer]);
+  // La misma agenda que Mi día y Notas (api.agenda): las tres pantallas muestran
+  // lo mismo porque leen lo mismo.
+  const diasData = useMemo(() => diasOrdenados.map((d) => {
+    const crudo = api.agenda(d.key);
+    return {
+      dia: d,
+      agenda: crudo.filter((b) => areaVisible(b.area)),
+      desplazados: crudo.desplazados || [],
+      gcalTodoElDia: window.JarvisGCal && areaVisible(AREA_GCAL) ? window.JarvisGCal.eventosDe(api.fechaDe(d.key)).filter((e) => e.todoElDia) : [],
+    };
+  }), [objetivos, rutinaTick, semKey, areaVisible, weekDates, gcalVer]);
+  const datoMobile = diasData.find((x) => x.dia.key === diaMobile);
+  const lineaMobile = esMobile ? bqLinea(datoMobile.agenda) : [];
+  const tareasMobile = lineaMobile.reduce((l, x) => l.concat(bqTareas(x.b).map((t) => bqHecha(api, x.b, t))), []);
   const gcalConectado = gcalVer.charAt(0) === "1";
-  // Un evento de Google no se edita en Jarvis: en modo edición se abre en Google.
-  const abrirEnGoogle = (b) => { if (b.link) window.open(b.link, "_blank", "noopener"); };
 
   return (
-    <div className="space-y-4">
+    <div className="jv-bq space-y-4">
       <div className="flex items-start justify-between flex-wrap gap-3">
         <div className="min-w-0 flex-1 basis-[280px]">
-          <h2 className="font-serif text-4xl font-extrabold tracking-tight">Semana</h2>
+          <h2>Semana</h2>
           <p className="text-xs text-neutral-500 mt-1">
             {editMode
-              ? "Click en un bloque → concretar qué hacés esa franja ESTA semana · click en una celda vacía → crear actividad de ese día. Rutina no se toca."
-              : `★ = objetivo o actividad propia: pisa la rutina sin borrarla de su pestaña. ${punteroFino ? "Arrastrá" : "Tocá"} los objetivos sin fecha del checklist de abajo para agendarlos. Click → detalle del día.`}
+              ? "Tocá un bloque para editarlo sólo esta semana, o arrastrá su borde de abajo para cambiarle la duración. La rutina no se toca."
+              : `Tocá un bloque para escribirle tareas, o un hueco para agregar otro. ${punteroFino ? "Arrastrá" : "Tocá"} los objetivos sin fecha de abajo para agendarlos.`}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -5695,6 +5737,8 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
         if ((!cosas.length && !corridas.length) || !onDeshacerSemana) return null;
         const ocultas = cosas.filter((c) => c.oculto).length;
         return (
+          <details className="bq-plegado">
+          <summary>Encima de tu rutina esta semana: {cosas.length + corridas.length} {cosas.length + corridas.length === 1 ? "cambio" : "cambios"}</summary>
           <div className="rounded-2xl border border-sky-300/60 dark:border-sky-900/60 bg-sky-50/50 dark:bg-sky-950/15 p-3 space-y-2">
             <div className="text-xs font-medium text-sky-700 dark:text-sky-300">
               Esta semana, encima de tu rutina{cosas.length ? ` — ${cosas.length} cambio(s)` : ""}
@@ -5755,14 +5799,15 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
               Se borra solo el domingo a las 10:00, cuando rearmás la semana. Queda la rutina y los objetivos acoplados a ella.
             </div>
           </div>
+          </details>
         );
       })()}
 
       {/* Editor inline: bloque existente o nueva actividad fija */}
       {editando && (
         <BloqueEditForm
-          inicial={editando.bloque}
-          notifClave={`${editando.dayKey}::${editando.bloque.id}`}
+          inicial={bqParaEditar(editando.bloque)}
+          notifClave={bqClaveAviso(editando.dayKey, editando.bloque)}
           notifDia={editando.dayKey}
           esCustom={bloqueEsDeSemana(editando.dayKey, editando.bloque.id)}
           alcanceSemanal={!bloqueEsDeSemana(editando.dayKey, editando.bloque.id)}
@@ -5777,439 +5822,38 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
           onCancelar={() => setEditando(null)}
         />
       )}
-      {creando && (
-        <div>
-          <div className="text-xs text-orange-600 dark:text-orange-400 mb-1.5 font-medium">
-            Nueva actividad fija — cada {DIAS.find((d) => d.key === creando.dayKey)?.full} a las {creando.hora}
-          </div>
-          <BloqueEditForm
-            inicial={{ hora: creando.hora, duracion: 30, titulo: "", area: "Personal" }}
-            esCustom={false}
-            onGuardar={(c) => {
-              if (!c.titulo.trim()) { alert("Poné un título a la actividad"); return; }
-              onAgregarBloque(creando.dayKey, c);
-              setCreando(null);
-            }}
-            onOcultar={null}
-            onCancelar={() => setCreando(null)}
-          />
-        </div>
-      )}
-
       <GCalRenglonDia todoElDia={[]} />
 
       {esMobile && (
-        <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1">
-          {diasOrdenados.map((d, i) => {
-            const fecha = weekDates[DIAS.findIndex((x) => x.key === d.key)];
-            const hoy = d.key === currentDay;
-            const sel = d.key === diaMobile;
-            return (
-              <button
-                key={d.key}
-                onClick={() => setDiaMobile(d.key)}
-                className={`flex flex-col items-center px-0 py-1.5 rounded-lg flex-1 min-w-0 transition-colors ${
-                  sel ? "bg-amber-500 text-neutral-950"
-                  : hoy ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-                  : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                }`}
-              >
-                <span className="text-[10px] opacity-70">{d.es}</span>
-                <span className="text-base font-medium leading-tight">{fecha.getDate()}</span>
+        <>
+          <div className="bq-dias">
+            {diasOrdenados.map((d) => (
+              <button key={d.key} type="button" onClick={() => { setDiaMobile(d.key); setCreando(null); }} aria-pressed={d.key === diaMobile} data-hoy={d.key === currentDay ? "" : undefined}>
+                {d.es}<b>{weekDates[DIAS.findIndex((x) => x.key === d.key)].getDate()}</b>
               </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="overflow-x-auto rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
-        <table className="jarvis-grid w-full border-collapse text-[11px]" style={{ minWidth: esMobile ? 0 : 900, tableLayout: "fixed" }}>
-          <colgroup>
-            <col style={{ width: 44 }} />
-            {diasEnGrilla.map((d) => (
-              <col key={d.key} style={{ width: `calc((100% - 44px) / ${diasEnGrilla.length})` }} />
             ))}
-          </colgroup>
-          <thead className="sticky top-0 bg-neutral-50 dark:bg-neutral-900 z-10">
-            <tr>
-              <th className="text-neutral-500 font-medium border-b border-r border-neutral-200 dark:border-neutral-800 py-1.5">
-                Hora
-              </th>
-              {diasEnGrilla.map((d) => {
-                const isToday = d.key === currentDay;
-                return (
-                  <th
-                    key={d.key}
-                    {...dndProps(d.key, null)}
-                    onClick={() => {
-                      setSelectedDay(d.key);
-                      setTab("dia");
-                    }}
-                    className={`font-medium border-b border-r last:border-r-0 border-neutral-200 dark:border-neutral-800 py-1.5 px-1 cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800 ${
-                      isToday
-                        ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300"
-                        : "text-neutral-700 dark:text-neutral-300"
-                    }`}
-                    title={d.full}
-                  >
-                    {d.es.toUpperCase()}
-                    {((diasData.find((x) => x.dia.key === d.key) || {}).gcalTodoElDia || []).map((e) => (
-                      <div key={e.id} className="truncate text-left font-normal mt-0.5"
-                        title={`${e.titulo} · todo el día · Google Calendar${e.calendario ? " · " + e.calendario : ""}`}
-                        style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), borderRadius: 3, padding: "0 4px", fontSize: 11, lineHeight: "15px" }}>
-                        {e.titulo}
-                      </div>
-                    ))}
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {slots.map((slot) => {
-              const esHora = slot.endsWith(":00");
-              const esMedia = slot.endsWith(":30");
-              return (
-                <tr
-                  key={slot}
-                  className={esHora ? "border-t border-neutral-200 dark:border-neutral-800" : esMedia ? "border-t border-neutral-100 dark:border-neutral-900" : ""}
-                >
-                  <td
-                    className={`text-right pr-1.5 font-mono text-neutral-400 border-r border-neutral-200 dark:border-neutral-800 align-top ${
-                      esHora ? "font-medium text-neutral-600 dark:text-neutral-400" : ""
-                    }`}
-                    style={{ height: SLOT_PX, lineHeight: esHora ? "10px" : SLOT_PX + "px" }}
-                  >
-                    {esHora ? slot : ""}
-                  </td>
-                  {diasData.filter((dd) => !esMobile || dd.dia.key === diaMobile).map((dd) => {
-                    if (dd.ocupados.has(slot)) return null; // lo cubre un rowSpan previo
-                    const bloque = dd.porInicio[slot];
-                    if (!bloque) {
-                      return (
-                        <td
-                          key={dd.dia.key}
-                          {...dndProps(dd.dia.key, slot)}
-                          onClick={editMode ? () => { setCreando({ dayKey: dd.dia.key, hora: slot }); setEditando(null); window.scrollTo({ top: 0, behavior: "smooth" }); } : undefined}
-                          className={`border-r last:border-r-0 border-neutral-100 dark:border-neutral-900 ${
-                            editMode ? "cursor-copy hover:bg-orange-50 dark:hover:bg-orange-950/30" : ""
-                          } ${dragId != null ? "bg-amber-50/40 dark:bg-amber-950/10" : ""}`}
-                          style={{ height: SLOT_PX }}
-                          title={editMode ? `Crear actividad fija — ${dd.dia.full} ${slot}` : undefined}
-                        />
-                      );
-                    }
-                    // El alto lo decide diasData (ya viene recortado si se
-                    // solapa con el bloque siguiente). Nunca recalcular acá
-                    // desde `duracion`: reventaría el rowSpan contra `ocupados`.
-                    const rowSpan = bloque.rowSpan || Math.max(1, Math.round((bloque.duracion || SLOT_MIN) / SLOT_MIN));
-                    const esGcal = bloque.tipo === "gcal";
-                    const muerta = !esGcal && areaObsoleta(bloque.area);
-                    // El color lo da la SECCIÓN (subárea); si no tiene color propio
-                    // hereda el del área. El ★ y el fondo fuerte quedan reservados
-                    // para los objetivos semanales de verdad: una actividad de la
-                    // rutina, aunque mande sobre otra, no se disfraza de objetivo.
-                    const color = colorBloqueSemana(bloque);
-                    const esObjetivo = bloque.tipo === "objetivo";
-                    const titulo = bloque.titulo || bloque.subarea;
-                    const contexto = bloque.subarea && bloque.subarea !== titulo ? bloque.subarea : null;
-                    const inicioMin = timeToMinutes(bloque.hora);
-                    // Las simultáneas se acomodan en columnas: dos que NO se pisan
-                    // entre sí comparten columna y así cada una usa todo el ancho.
-                    // Antes se dividía por cantidad y quedaban tiras de 40px con el
-                    // título cortado en una letra.
-                    const sims = (bloque.simultaneos || [])
-                      .slice()
-                      .sort((a, b) => timeToMinutes(a.hora) - timeToMinutes(b.hora));
-                    const finCol = [];   // fin (en minutos) de lo último puesto en cada columna
-                    const simCols = sims.map((sm) => {
-                      const ini = timeToMinutes(sm.hora);
-                      const fin = ini + (sm.duracion || SLOT_MIN);
-                      let c = finCol.findIndex((f) => f <= ini);
-                      if (c === -1) { c = finCol.length; }
-                      finCol[c] = fin;
-                      return c;
-                    });
-                    const nCols = Math.max(1, finCol.length);
-                    // Las simultáneas ya no se van a la derecha: quedan casi
-                    // pegadas al borde izquierdo, apenas corridas, para que se
-                    // lea que pasan DENTRO del bloque grande.
-                    const SANGRIA = 10;
-                    const enResize = resizeInfo && resizeInfo.dayKey === dd.dia.key && resizeInfo.id === bloque.id;
-                    // Cuántas subtareas entran sin desbordar: el bloque mide
-                    // rowSpan * SLOT_PX px y el título + sección se comen ~26.
-                    const subsBloque = bloque.subtareas || [];
-                    const maxSubs = Math.max(1, Math.floor((rowSpan * SLOT_PX - 26) / 10));
-                    return (
-                      <td
-                        key={dd.dia.key}
-                        rowSpan={rowSpan}
-                        {...dndProps(dd.dia.key, bloque.slot)}
-                        onClick={() => {
-                          if (editMode && esGcal) {
-                            abrirEnGoogle(bloque);
-                          } else if (editMode) {
-                            setEditando({ dayKey: dd.dia.key, bloque });
-                            setCreando(null);
-                            window.scrollTo({ top: 0, behavior: "smooth" });
-                          } else {
-                            setSelectedDay(dd.dia.key);
-                            setTab("dia");
-                          }
-                        }}
-                        className="border-r last:border-r-0 border-neutral-100 dark:border-neutral-900 cursor-pointer hover:brightness-95 align-top"
-                        style={{
-                          // El objetivo semanal se destaca: fondo más sólido y
-                          // borde más grueso, para que se lea que pisó a la rutina.
-                          // VALLE: bloque de color pleno, texto con la tinta que se lee encima.
-                          background: color,
-                          color: tintaSobre(color),
-                          borderLeft: `${esObjetivo ? 5 : 3}px solid rgba(0,0,0,${esObjetivo ? 0.35 : 0.18})`,
-                          boxShadow: esObjetivo ? "inset 0 0 0 2px rgba(255,253,248,0.55)" : "inset 0 -1px 0 rgba(0,0,0,0.12)",
-                          outline: editMode ? `1px dashed ${color}60` : undefined,
-                          position: "relative",
-                          // Bloques cortos (15' = 3 filas de 5px): sin padding y con
-                          // el texto recortado, para que no desborden la franja.
-                          padding: rowSpan <= 3 ? "0 4px" : "2px 4px",
-                          // Mientras se estira, la celda deja desbordar para que
-                          // el fantasma se vea entero aunque pase de largo.
-                          overflow: enResize ? "visible" : "hidden",
-                          zIndex: enResize ? 20 : undefined,
-                          fontSize: rowSpan <= 3 ? 10 : 11,
-                          lineHeight: rowSpan <= 3 ? "13px" : 1.2,
-                        }}
-                        title={
-                          (editMode && esGcal ? `${titulo} · ${bloque.hora} · se edita en Google Calendar (tocá para abrirlo)` : editMode ? `Editar: ${titulo} — arrastrá el borde inferior para cambiar la duración` : `${[bloque.subarea, bloque.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${bloque.hora} · ${bloque.duracion} min · ${bloque.area}`)
-                          + (esObjetivo ? `\n★ Objetivo semanal — tiene prioridad sobre la rutina.` : (bloque.tipo === "custom" ? `\nActividad propia de la semana — pisa la rutina sin borrarla.` : ""))
-                          + ((bloque.objetivosAcoplados || []).length ? `\n◆ Es tu franja de "${bloque.acopladoDe}": esta semana la usás para ${bloque.objetivosAcoplados.map((o) => o.titulo).join(" y ")}.` : "")
-                          + ((bloque.corridaPor || []).length ? `\n↓ Esta semana se corrió para dejarle lugar a ${bloque.corridaPor.join(", ")} (en la rutina: ${bloque.horaRutina}, ${bloque.duracionRutina} min). La rutina no cambió.` : "")
-                          + ((bloque.pisadoPor || []).length ? `\n⚠ Se pisa en el horario con: ${bloque.pisadoPor.join(", ")} — nadie se movió, decidí vos cuál corrés.` : "")
-                          + ((bloque.pisaA || []).length ? `\n⚠ Se pisa en el horario con: ${bloque.pisaA.join(", ")} — nadie se movió, decidí vos cuál corrés.` : "")
-                          + (muerta ? `\n⚠ El área "${bloque.area}" ya no existe en tu taxonomía — reclasificala desde Rutina.` : "")
-                          + (bloque.recortado ? `\n(se solapa con la actividad siguiente: el alto está recortado, dura ${bloque.duracion} min)` : "")
-                          + ((bloque.subtareas || []).length
-                              ? `\n\n${bloque.subtareas.filter((x) => x.hecha).length}/${bloque.subtareas.length} subtareas:\n`
-                                + bloque.subtareas.map((x) => `${x.hecha ? "☑" : "☐"} ${x.titulo}`).join("\n")
-                              : "")
-                        }
-                      >
-                        {/* Título = la actividad concreta. La sección queda debajo,
-                            como contexto, y es la que define el color del bloque. */}
-                        <div style={{ width: "100%", position: "relative", zIndex: 1 }}>
-                          <div
-                            className="font-medium leading-tight"
-                            style={{
-                              color: "inherit",
-                              // Dos líneas como máximo y después "…": el título
-                              // largo se lee sin romper el ancho de la columna.
-                              display: "-webkit-box",
-                              WebkitLineClamp: rowSpan <= 3 ? 1 : 2,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                              wordBreak: "break-word",
-                            }}
-                          >
-                            {muerta && <span title={`Área obsoleta: ${bloque.area}`}>⚠ </span>}
-                            {esObjetivo && <span title="Objetivo semanal — manda sobre la rutina">★ </span>}
-                            {(bloque.objetivosAcoplados || []).length > 0 && (
-                              <span title={`Objetivo semanal en tu franja de "${bloque.acopladoDe}" — la rutina no se movió`}>◆ </span>
-                            )}
-                            {/* Varios objetivos en la misma franja (2026-11-16): el
-                                título vuelve a ser el de la rutina y los objetivos
-                                van debajo, como listado. Si el bloque es muy bajo,
-                                quedan en una línea separados por "·". */}
-                            {(bloque.objetivosAcoplados || []).length > 1 && rowSpan >= 5 ? bloque.acopladoDe : titulo}
-                          </div>
-                          {(bloque.objetivosAcoplados || []).length > 1 && rowSpan >= 5 && (
-                            <ul style={{ margin: "1px 0 2px", padding: 0, listStyle: "none" }}>
-                              {bloque.objetivosAcoplados.map((oa) => (
-                                <li key={oa.id} className="truncate" title={oa.titulo}
-                                  style={{ color: "inherit", fontSize: rowSpan <= 8 ? 10 : 11, lineHeight: "13px", fontWeight: 500 }}>
-                                  ◆ {oa.titulo}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {contexto && rowSpan >= 5 && (
-                            <div
-                              className="truncate"
-                              title={contexto}
-                              style={{ color: "inherit", opacity: 0.8, fontSize: rowSpan <= 8 ? 10 : 11, lineHeight: "12px", fontStyle: "italic" }}
-                            >
-                              {contexto}
-                            </div>
-                          )}
-
-                          {/* Checklist del bloque: se lista debajo del título, con
-                              el tilde de lo ya hecho. Solo entra si el bloque tiene
-                              alto suficiente; si no, queda en el tooltip. La
-                              DESCRIPCIÓN no se muestra acá a propósito: en Semana
-                              se lee la agenda, el detalle está en Mi día. */}
-                          {subsBloque.length > 0 && rowSpan >= 6 && (
-                            <ul style={{ margin: "2px 0 0", padding: 0, listStyle: "none" }}>
-                              {subsBloque.slice(0, maxSubs).map((st) => (
-                                <li
-                                  key={st.id}
-                                  className="truncate"
-                                  title={st.titulo}
-                                  style={{
-                                    color: "inherit",
-                                    opacity: st.hecha ? 0.5 : 0.85,
-                                    fontSize: 10,
-                                    lineHeight: "10px",
-                                    textDecoration: st.hecha ? "line-through" : "none",
-                                  }}
-                                >
-                                  {st.hecha ? "☑" : "☐"} {st.titulo}
-                                </li>
-                              ))}
-                              {subsBloque.length > maxSubs && (
-                                <li style={{ color: "inherit", opacity: 0.6, fontSize: 10, lineHeight: "12px" }}>
-                                  +{subsBloque.length - maxSubs} más
-                                </li>
-                              )}
-                            </ul>
-                          )}
-                        </div>
-
-                        {/* Simultáneas: se dibujan DENTRO del bloque, en su franja
-                            horaria real y con una sangría mínima desde el borde
-                            izquierdo — apenas lo justo para que se note que pasan
-                            durante la actividad grande, sin irse al medio. */}
-                        {sims.length > 0 && (
-                          <div style={{ position: "absolute", left: SANGRIA, right: 2, top: 0, bottom: 0 }}>
-                            {sims.map((sim, si) => {
-                              const cSim = colorBloqueSemana(sim);
-                              const offset = Math.max(0, timeToMinutes(sim.hora) - inicioMin);
-                              // Si arranca junto con el bloque contenedor, baja una
-                              // línea para no taparle el título.
-                              const top = Math.max(offset === 0 ? 14 : 0, (offset / SLOT_MIN) * SLOT_PX);
-                              const alto = Math.max(SLOT_PX * 3, ((sim.duracion || SLOT_MIN) / SLOT_MIN) * SLOT_PX);
-                              const anchoCol = 100 / nCols;
-                              const col = simCols[si];
-                              const simObj = sim.tipo === "objetivo";
-                              const simTitulo = sim.titulo || sim.subarea;
-                              return (
-                                <div
-                                  key={sim.id}
-                                  role="button"
-                                  onClick={(e) => {
-                                    // El clic es de ESTE bloque, no del grande que lo contiene.
-                                    e.stopPropagation();
-                                    if (editMode && sim.tipo === "gcal") {
-                                      abrirEnGoogle(sim);
-                                    } else if (editMode) {
-                                      setEditando({ dayKey: dd.dia.key, bloque: sim });
-                                      setCreando(null);
-                                      window.scrollTo({ top: 0, behavior: "smooth" });
-                                    } else {
-                                      setSelectedDay(dd.dia.key);
-                                      setTab("dia");
-                                    }
-                                  }}
-                                  className="cursor-pointer hover:brightness-110"
-                                  title={`${editMode ? (sim.tipo === "gcal" ? "Abrir en Google: " : "Editar: ") : ""}${[sim.subarea, sim.titulo].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" › ")} · ${sim.hora} · ${sim.duracion} min · ${sim.area}`}
-                                  style={{
-                                    position: "absolute",
-                                    top: top + 1,
-                                    height: alto - 2,
-                                    left: `${col * anchoCol}%`,
-                                    width: `calc(${anchoCol}% - 2px)`,
-                                    background: cSim, color: tintaSobre(cSim), boxShadow: "0 0 0 1px rgba(0,0,0,0.25)",
-                                    borderLeft: `${simObj ? 3 : 2}px solid rgba(0,0,0,0.3)`,
-                                    borderRadius: 2,
-                                    padding: "1px 3px",
-                                    overflow: "hidden",
-                                    fontSize: 11,
-                                    lineHeight: "13px",
-                                    zIndex: 2,
-                                  }}
-                                >
-                                  <div className="truncate" style={{ color: "inherit", fontWeight: 600 }}>
-                                    {sim.tipo !== "gcal" && areaObsoleta(sim.area) ? "⚠ " : ""}{simObj ? "★ " : ""}{simTitulo}
-                                  </div>
-                                  {alto >= 26 && (
-                                    <div className="truncate" style={{ color: "inherit", opacity: 0.8, fontSize: 10, lineHeight: "12px" }}>
-                                      {sim.hora}{sim.subarea && sim.subarea !== simTitulo ? ` · ${sim.subarea}` : ""}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Fantasma del resize: mientras se arrastra el borde
-                            inferior se dibuja el alto NUEVO, así se ve hasta dónde
-                            llega antes de soltar. */}
-                        {enResize && (
-                          <div
-                            style={{
-                              position: "absolute",
-                              left: -2,
-                              right: -2,
-                              top: 0,
-                              height: Math.max(SLOT_PX, (resizeInfo.dur / SLOT_MIN) * SLOT_PX),
-                              border: `2px dashed ${color}`,
-                              borderRadius: 3,
-                              background: `${color}22`,
-                              transition: "height 90ms linear",
-                              pointerEvents: "none",
-                              zIndex: 30,
-                            }}
-                          >
-                            <div
-                              style={{
-                                position: "absolute",
-                                right: 2,
-                                bottom: 1,
-                                fontSize: 9,
-                                lineHeight: "11px",
-                                fontWeight: 600,
-                                padding: "0 3px",
-                                borderRadius: 3,
-                                background: color,
-                                color: "#0d0b07",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {durLabel(resizeInfo.dur)}
-                              {resizeInfo.dur !== resizeInfo.origDur
-                                ? ` (${resizeInfo.dur > resizeInfo.origDur ? "+" : "−"}${Math.abs(resizeInfo.dur - resizeInfo.origDur)}′)`
-                                : ""}
-                            </div>
-                          </div>
-                        )}
-                        {editMode && !esGcal && (
-                          <div
-                            onPointerDown={(e) => startResize(e, dd.dia.key, bloque)}
-                            onClick={(e) => e.stopPropagation()}
-                            title="Arrastrá para agrandar/achicar"
-                            style={{
-                              position: "absolute",
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              height: 7,
-                              cursor: "ns-resize",
-                              // Sin esto el navegador del celular interpreta el
-                              // arrastre como scroll de la página.
-                              touchAction: "none",
-                              background: enResize ? color : `${color}50`,
-                              borderRadius: "0 0 2px 2px",
-                              zIndex: 31,
-                            }}
-                          />
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+          </div>
+          {tareasMobile.length > 0 && <p className="bq-suave">{tareasMobile.filter(Boolean).length} de {tareasMobile.length} {tareasMobile.length === 1 ? "tarea" : "tareas"}</p>}
+          {datoMobile.gcalTodoElDia.map((e) => <div key={e.id} className="bq-tododia" style={{ background: e.color || "#4285F4", color: tintaSobre(e.color || "#4285F4"), padding: "6px 10px" }}>{e.titulo}</div>)}
+          <LineaBloques linea={lineaMobile} dayKey={diaMobile} fecha={api.fechaDe(diaMobile)} api={api}
+            minAhora={diaMobile === currentDay ? now.getHours() * 60 + now.getMinutes() : null}
+            onHueco={(h) => setCreando({ dayKey: diaMobile, modo: "tiempo", hora: bqHoraISO(h.desde), duracion: h.hasta - h.desde })}
+            onEditarObjetivo={null} />
+          {lineaMobile.length === 0 && <p className="bq-suave">Todavía no hay bloques este día.</p>}
+          <BqNoEntran desplazados={datoMobile.desplazados} />
+        </>
+      )}
+      <div ref={refCrear}>
+        {creando
+          ? <AgregarPanel key={creando.dayKey + creando.modo + creando.hora} dayKey={creando.dayKey} api={api} inicial={creando} onCerrar={() => setCreando(null)} />
+          : <button type="button" className="bq-agregar" onClick={() => setCreando({ dayKey: esMobile ? diaMobile : currentDay, modo: "tarea" })}><Plus size={16} /> Agregar</button>}
       </div>
+      {!esMobile && (
+        <GrillaBloques dias={diasData} horaIni={horaIni} hoyKey={currentDay} weekDates={weekDates} api={api} editMode={editMode} arrastrando={dragId != null}
+          soltarEn={dropEn} onDia={(k) => { setSelectedDay(k); setTab("dia"); }}
+          onEditar={(dayKey, bloque) => { setEditando({ dayKey, bloque }); setCreando(null); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+          onCrear={(dayKey, hora) => setCreando({ dayKey, modo: "tiempo", hora, duracion: 60 })} />
+      )}
 
       {/* Franja "Sin horario": tareas del día con día asignado pero sin hora, agrupadas por subárea */}
       <div>
@@ -6309,11 +5953,6 @@ function VistaSemanal({ objetivos: objetivosProp, now, weekDates, setSelectedDay
       </div>
 
       {/* Feedback en vivo del resize */}
-      {resizeInfo && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-amber-500 text-neutral-950 text-sm font-medium shadow-lg">
-          {resizeInfo.titulo}: {durLabel(resizeInfo.dur)}
-        </div>
-      )}
 
       {/* Leyenda = filtro. Las áreas salen de "I have a dream": click en una
           para esconder o volver a mostrar todo lo suyo en la grilla. */}
@@ -11076,6 +10715,7 @@ const LP_TOKENS = [
   "ambar", "oro", "ocre", "naranja", "terracota", "ladrillo",
   "bronce", "mostaza", "siena", "umbra", "topo", "arena",
   "azul", "violeta", "verdemar", "coral", "verde",
+  "mandarina", "durazno", "jade",
 ];
 // Hex equivalente de cada token — SOLO para las otras vistas del dashboard
 // (Mi día, Semana, Rutina), que siguen consumiendo colores hex. La vista de
@@ -11085,6 +10725,8 @@ const LP_TOKEN_HEX = {
   terracota: "#D2691E", ladrillo: "#C0392B", bronce: "#B8860B", mostaza: "#C2A100",
   siena: "#A0522D", umbra: "#8C6239", topo: "#B5895B", arena: "#E6C589",
   azul: "#0C447C", violeta: "#3C3489", verdemar: "#085041", coral: "#712B13", verde: "#27500A",
+  // Los del calendario por bloques: se distinguen del dorado de un vistazo.
+  mandarina: "#EE7A2E", durazno: "#F5D9C8", jade: "#7DB49A",
 };
 const areaBg = (tok) => `var(--area-${LP_TOKENS.includes(tok) ? tok : "arena"}-bg)`;
 const areaFg = (tok) => `var(--area-${LP_TOKENS.includes(tok) ? tok : "arena"}-fg)`;
@@ -15447,22 +15089,6 @@ function serializarArbolNota(taxonomia, todos, crudos) {
   return out.join("\n").replace(/\n+$/, "") + "\n";
 }
 
-// Colores por nivel, como el dibujo de Martín: área verde, sección azul,
-// subsección roja, objetivo en el color del texto.
-const ARBOL_COL = { area: "#3FB27F", seccion: "#5B8DEF", sub: "#E0674F" };
-
-// Un hijo del árbol: la línea vertical del padre baja hasta él y un trazo
-// horizontal lo engancha. En el último hijo la vertical se corta ahí (└).
-function RamaNota({ color, ultimo, children }) {
-  return (
-    <div className="relative pl-7">
-      <span aria-hidden="true" style={{ position: "absolute", left: 9, top: 0, width: 3, height: ultimo ? 21 : "100%", background: color, borderRadius: 2 }} />
-      <span aria-hidden="true" style={{ position: "absolute", left: 9, top: 19, width: 15, height: 3, background: color, borderRadius: 2 }} />
-      {children}
-    </div>
-  );
-}
-
 // Renglón de un objetivo. Tiene borrador propio para que, al vaciarlo para
 // reescribir, no desaparezca en el medio: recién al salir se borra si quedó vacío.
 function ObjNotaInput({ valor, onCambio, onBorrar, onEnter, placeholder, esNuevo, inputRef }) {
@@ -15595,50 +15221,35 @@ function NotaTexto({ nota, taxonomia, objetivos, agregarObjetivoSemanal, irAObje
     const d = DIAS.find((x) => x.key === o.dia);
     return (d ? d.es : o.dia) + (o.hora ? " " + o.hora : "");
   };
-  function renglones(c, se, su, conNuevo, color) {
+  function renglones(c, se, su, conNuevo, color, hondo) {
     const lista = enRama(c, se, su);
-    const yaEstan = objEnRama(c, se, su);
-    const clave = c + "|" + se + "|" + su;
-    const nodos = yaEstan.map((o, k) => (
-      <RamaNota key={clave + "|obj|" + o.id} color={color} ultimo={!conNuevo && !lista.length && k === yaEstan.length - 1}>
-        <div className="flex items-center gap-2 min-h-[40px]" title="Ya está en Obj. semanales">
-          <span className={`w-[18px] h-[18px] rounded-full border-2 shrink-0 flex items-center justify-center ${o.completado ? "bg-jade-600 border-jade-600 text-white" : "border-neutral-300 dark:border-neutral-600 text-transparent"}`}>
-            <Check size={11} strokeWidth={3} />
-          </span>
-          <span className={`flex-1 min-w-0 py-1.5 text-[15px] truncate ${o.completado ? "line-through text-neutral-400" : ""}`}>{itemTitulo(o)}</span>
-          <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums ${o.dia ? "bg-neutral-100 dark:bg-neutral-800" : "border border-dashed border-neutral-300 dark:border-neutral-600 text-neutral-500"}`}>{cuandoObj(o)}</span>
-        </div>
-      </RamaNota>
+    const clave = c + "|" + se + "|" + su, cls = "bq-reng" + (hondo ? " bq-hondo" : "");
+    const nodos = objEnRama(c, se, su).map((o) => (
+      <div key={clave + "|obj|" + o.id} className={cls} title="Ya está en Obj. semanales">
+        <BqCasilla on={!!o.completado} color={color} size={18} />
+        <span><span className={o.completado ? "bq-hecha" : ""}>{itemTitulo(o)}</span>{o.dia && <small>{cuandoObj(o)}</small>}</span>
+      </div>
     )).concat(lista.map((p, k) => (
-      <RamaNota key={clave + "|" + k} color={color} ultimo={!conNuevo && k === lista.length - 1}>
-        <div className="flex items-center gap-2 min-h-[40px]">
-          {p.pasado ? (
-            <span className="flex-1 min-w-0 py-1.5 text-[15px] text-neutral-400 truncate" title="Ya está en Obj. semanales">✓ {p.tarea}</span>
-          ) : (
-            <ObjNotaInput valor={p.tarea}
-              onCambio={(t) => escribirArbol(todos.map((x) => (x === p ? { ...x, tarea: t } : x)))}
-              onBorrar={() => escribirArbol(todos.filter((x) => x !== p))}
-              onEnter={() => { const el = nuevosRef.current[clave]; if (el) el.focus(); }} />
-          )}
-          <button type="button" onClick={() => escribirArbol(todos.filter((x) => x !== p))} aria-label="Sacar de la nota"
-            title={p.pasado ? "Sacarlo de la nota (en Obj. semanales sigue estando)" : "Borrar este renglón"}
-            className="shrink-0 w-8 h-8 rounded-lg text-neutral-400 hover:text-red-500 flex items-center justify-center"><X size={14} /></button>
-        </div>
-      </RamaNota>
+      <div key={clave + "|" + k} className={cls}>
+        <span className="flex-1 min-w-0">
+          <ObjNotaInput valor={p.tarea}
+            onCambio={(x) => escribirArbol(todos.map((y) => (y === p ? { ...y, tarea: x } : y)))}
+            onBorrar={() => escribirArbol(todos.filter((y) => y !== p))}
+            onEnter={() => { const el = nuevosRef.current[clave]; if (el) el.focus(); }} />
+        </span>
+        <button type="button" className="bq-x" onClick={() => escribirArbol(todos.filter((y) => y !== p))} aria-label={"Borrar " + p.tarea}><X size={15} /></button>
+      </div>
     )));
     if (conNuevo) nodos.push(
-      <RamaNota key={clave + "|nuevo"} color={color} ultimo>
-        <div className="min-h-[40px] flex items-center pr-10">
-          <ObjNotaInput esNuevo valor="" placeholder="+ escribí un objetivo…"
-            inputRef={(el) => { nuevosRef.current[clave] = el; }}
-            onCambio={(t) => escribirArbol(todos.concat([{ categoria: c, seccion: se, subseccion: su, tarea: t, pasado: false, linea: 1e9 }]))} />
-        </div>
-      </RamaNota>
+      <div key={clave + "|nuevo"} className={hondo ? "bq-hondo" : ""} style={{ padding: "0 12px" }}>
+        <BqCampo nombre={su || se || c} color={color} placeholder="Agregar objetivo" inputRef={(el) => { nuevosRef.current[clave] = el; }}
+          onAgregar={(l) => escribirArbol(todos.concat(l.map((x) => ({ categoria: c, seccion: se, subseccion: su, tarea: x, pasado: false, linea: 1e9 }))))} />
+      </div>
     );
     return nodos;
   }
   const arbolVista = arbol && (
-    <div className="relative rounded-2xl bg-white dark:bg-neutral-900 min-h-[70vh] overflow-auto"
+    <div className="jv-bq relative min-h-[70vh] overflow-auto"
       style={{ touchAction: "pan-x pan-y" }}
       onTouchStart={(e) => { if (e.touches.length === 2) pellizco.current = { d: distTouch(e.touches), z: zoom }; }}
       onTouchMove={(e) => { if (e.touches.length === 2 && pellizco.current) setZoom(pellizco.current.z * distTouch(e.touches) / pellizco.current.d); }}
@@ -15651,7 +15262,7 @@ function NotaTexto({ nota, taxonomia, objetivos, agregarObjetivoSemanal, irAObje
           <button type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Acercar" className="w-9 h-9 rounded-lg font-bold text-lg hover:bg-white/60 dark:hover:bg-neutral-700">+</button>
         </div>
       </div>
-    <div className="px-5 pb-8 -mt-6 space-y-6" style={{ zoom }}>
+    <div className="pb-8" style={{ zoom }}>
       {crudos.length > 0 && (
         <div className="rounded-xl bg-amber-50 dark:bg-amber-950/20 p-3 text-sm">
           <b>{crudos.length} renglón(es) sin área</b> (se ven en la vista Texto): {crudos.map((x) => x.trim()).join(" · ")}
@@ -15663,39 +15274,26 @@ function NotaTexto({ nota, taxonomia, objetivos, agregarObjetivoSemanal, irAObje
         const pleg = !!plegadas[t.area];
         const pend = todos.filter((p) => p.categoria === t.area && !p.pasado).length;
         const enSem = objSemana.filter((o) => o.categoria === t.area).length;
+        const color = colorDeBloque(t.area);
         return (
-          <div key={t.area}>
-            <button type="button" onClick={() => setPlegadas({ ...plegadas, [t.area]: !pleg })}
-              className="flex items-center gap-2 font-serif text-2xl font-extrabold" style={{ color: ARBOL_COL.area }} aria-expanded={!pleg}>
-              <ChevronRight size={18} strokeWidth={2.5} style={{ transform: pleg ? "none" : "rotate(90deg)", transition: "transform .15s" }} />
-              {t.area}
-              {enSem > 0 && <span className="text-xs font-bold font-sans px-2 py-0.5 rounded-full text-neutral-500 bg-neutral-100 dark:bg-neutral-800" title="Ya en Obj. semanales">{enSem} en la semana</span>}
-              {pend > 0 && <span className="text-xs font-bold font-sans px-2 py-0.5 rounded-full" style={{ background: ARBOL_COL.area + "22" }} title="Escritos acá, sin pasar">{pend} sin pasar</span>}
+          <section key={t.area} className="bq-area" style={{ background: bqCuerpo(color) }}>
+            <button type="button" className="bq-cab" onClick={() => setPlegadas({ ...plegadas, [t.area]: !pleg })} aria-expanded={!pleg} style={{ background: color, color: bqTinta(color) }}>
+              <span className="bq-nom">{t.area}</span>
+              {(pleg ? enSem + pend : pend) > 0 && <span className="bq-cruce">{pend > 0 ? `${pend} sin pasar` : enSem}</span>}
             </button>
-            {!pleg && (
-              <div className="ml-1">
-                {deArea.length > 0 && secs.length > 0 && renglones(t.area, "", "", false, ARBOL_COL.area)}
-                {secs.map((sx, i) => {
-                  const subs = (sx.subsecciones || []).filter(Boolean);
-                  return (
-                    <RamaNota key={sx.nombre} color={ARBOL_COL.area} ultimo={i === secs.length - 1}>
-                      <div className="text-[19px] font-bold leading-10" style={{ color: ARBOL_COL.seccion }}>{sx.nombre}</div>
-                      <div className="ml-1">
-                        {renglones(t.area, sx.nombre, "", subs.length === 0, ARBOL_COL.seccion)}
-                        {subs.map((n, j) => (
-                          <RamaNota key={n} color={ARBOL_COL.seccion} ultimo={j === subs.length - 1}>
-                            <div className="text-[16px] font-bold leading-10" style={{ color: ARBOL_COL.sub }}>{n}</div>
-                            <div className="ml-1">{renglones(t.area, sx.nombre, n, true, ARBOL_COL.sub)}</div>
-                          </RamaNota>
-                        ))}
-                      </div>
-                    </RamaNota>
-                  );
-                })}
-                {secs.length === 0 && renglones(t.area, "", "", true, ARBOL_COL.area)}
-              </div>
-            )}
-          </div>
+            {!pleg && deArea.length > 0 && secs.length > 0 && renglones(t.area, "", "", false, color)}
+            {!pleg && secs.map((sx) => {
+              const subs = (sx.subsecciones || []).filter(Boolean);
+              return (
+                <div key={sx.nombre}>
+                  <h4 style={{ color: tintaTexto(color) }}>{sx.nombre}</h4>
+                  {renglones(t.area, sx.nombre, "", subs.length === 0, color)}
+                  {subs.map((x) => <div key={x}><h5>{x}</h5>{renglones(t.area, sx.nombre, x, true, color, true)}</div>)}
+                </div>
+              );
+            })}
+            {!pleg && secs.length === 0 && renglones(t.area, "", "", true, color)}
+          </section>
         );
       })}
     </div>
@@ -15805,13 +15403,13 @@ function NotaTexto({ nota, taxonomia, objetivos, agregarObjetivoSemanal, irAObje
 // guarda nada en la nota: la nota es sólo la puerta; los to-do's viven en
 // martin:todos_dia y los tildes donde ya vivían.
 // ============================================================================
-function HojaZoom({ children, clave }) {
+function HojaZoom({ children, clave, justo }) {
   const [zoom, setZoomSt] = useState(() => { const z = Number(notaUI()[clave || "zoomHoja"]); return z >= 0.6 && z <= 2 ? z : 1; });
   const setZoom = (z) => { const v = Math.round(Math.max(0.6, Math.min(2, z)) * 100) / 100; setZoomSt(v); guardarNotaUI({ [clave || "zoomHoja"]: v }); };
   const pz = useRef(null);
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   return (
-    <div className="relative rounded-2xl bg-white dark:bg-neutral-900 min-h-[70vh] overflow-auto" style={{ touchAction: "pan-x pan-y" }}
+    <div className={"relative min-h-[70vh] overflow-auto" + (justo ? "" : " rounded-2xl bg-white dark:bg-neutral-900")} style={{ touchAction: "pan-x pan-y" }}
       onTouchStart={(e) => { if (e.touches.length === 2) pz.current = { d: dist(e.touches), z: zoom }; }}
       onTouchMove={(e) => { if (e.touches.length === 2 && pz.current) setZoom(pz.current.z * dist(e.touches) / pz.current.d); }}
       onTouchEnd={(e) => { if (e.touches.length < 2) pz.current = null; }}
@@ -15823,7 +15421,7 @@ function HojaZoom({ children, clave }) {
           <button type="button" onClick={() => setZoom(zoom + 0.1)} aria-label="Acercar" className="w-9 h-9 rounded-lg font-bold text-lg">+</button>
         </div>
       </div>
-      <div className="px-5 pb-8 -mt-6" style={{ zoom }}>{children}</div>
+      <div className={justo ? "pb-8" : "px-5 pb-8 -mt-6"} style={{ zoom }}>{children}</div>
     </div>
   );
 }
@@ -15867,25 +15465,20 @@ function NotaMiDia({ api }) {
     document.addEventListener("pointerup", fin);
     document.addEventListener("pointercancel", fin);
   }
-  const agenda = (api.agenda(dia) || []).filter((b) => (b.duracion || 0) > 0);
+  const crudo = api.agenda(dia);
+  const agenda = crudo.filter((b) => (b.duracion || 0) > 0);
   const fecha = api.fechaDe(dia);
   const ahora = new Date();
   const minAhora = ahora.getHours() * 60 + ahora.getMinutes();
   const esHoy = dia === api.hoyKey;
-  const fin = (b) => timeToMinutes(b.hora) + (Number(b.duracion) || 0);
-  const subsDe = (b) => (b.subtareas || []);
-  const total = agenda.reduce((n, b) => n + subsDe(b).length, 0);
-  const hechos = agenda.reduce((n, b) => n + subsDe(b).filter((st) => api.hecha(b, st.id)).length, 0);
+  const linea = bqLinea(agenda);
+  const total = linea.reduce((k, x) => k + bqTareas(x.b).length, 0);
+  const hechos = linea.reduce((k, x) => k + bqTareas(x.b).filter((t) => bqHecha(api, x.b, t)).length, 0);
+  const [nuevo, setNuevo] = useState(false);
   const dObj = DIAS.find((d) => d.key === dia) || {};
   const fechaTxt = fecha ? (() => { const [y, m, d] = fecha.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-AR", { day: "numeric", month: "long" }); })() : "";
-  const Caja = ({ on, onClick, label }) => (
-    <button type="button" onClick={onClick} aria-pressed={on} aria-label={label}
-      className={`w-[24px] h-[24px] rounded-md border-2 shrink-0 flex items-center justify-center ${on ? "bg-jade-600 border-jade-600 text-white" : "border-neutral-300 dark:border-neutral-600 text-transparent"}`}>
-      <Check size={14} strokeWidth={3} />
-    </button>
-  );
   return (
-    <div className="space-y-3">
+    <div className="jv-bq space-y-3">
       <div className="rounded-2xl bg-white dark:bg-neutral-900 p-3 flex items-center gap-1.5 flex-wrap">
         {DIAS.map((d) => (
           <button key={d.key} type="button" onClick={() => setDia(d.key)} aria-pressed={dia === d.key}
@@ -15911,7 +15504,7 @@ function NotaMiDia({ api }) {
               </div>
               <select value="" onChange={(e) => moverA(e.target.value)} className="min-h-[38px] px-2 rounded-xl bg-white/15 dark:bg-neutral-900/10 text-sm font-bold">
                 <option value="">Mover a…</option>
-                {agenda.map((b) => <option key={b.id} value={b.id} className="text-neutral-900">{b.hora} · {b.titulo || b.subarea}</option>)}
+                {agenda.map((b) => <option key={b.id} value={b.id} className="text-neutral-900">{b.hora} · {bqNombre(b)}</option>)}
               </select>
               <button type="button" onClick={() => { api.todo.borrarVarios(fecha, itemsDe(sel)); setSel([]); }}
                 className="min-h-[38px] px-3 rounded-xl bg-laca-600 text-white text-sm font-bold">Borrar</button>
@@ -15926,82 +15519,53 @@ function NotaMiDia({ api }) {
           ⋮⋮ {arrastre.txt}
         </div>
       )}
-      <HojaZoom clave="zoomMiDia">
-        <div className="pt-1">
-          <div className="flex items-baseline gap-3 flex-wrap">
-            <div className="font-serif text-3xl font-extrabold" style={{ color: ARBOL_COL.area }}>{dObj.full || dia}{fechaTxt ? " " + fechaTxt.split(" ")[0] : ""}</div>
-            {total > 0 && <span className="text-sm font-bold tabular-nums text-neutral-500">{hechos}/{total} hechos</span>}
-          </div>
-          {agenda.length === 0 && <div className="mt-4 text-sm text-neutral-500">No hay actividades este día.</div>}
-          <div className="ml-1 mt-1">
-            {agenda.map((b, i) => {
-              const actual = esHoy && minAhora >= timeToMinutes(b.hora) && minAhora < fin(b);
-              const paso = esHoy && minAhora >= fin(b);
-              const subs = subsDe(b);
-              const clave = b.id;
-              const titulo = b.titulo || b.subarea;
-              return (
-                <RamaNota key={b.id} color={ARBOL_COL.area} ultimo={i === agenda.length - 1}>
-                  <div data-bloque-drop={b.id} className={`rounded-xl transition-colors ${arrastre && arrastre.sobre === b.id ? "bg-amber-100 dark:bg-amber-500/20 ring-2 ring-amber-500" : ""}`}>
-                  <div className="flex items-center gap-2 flex-wrap min-h-[40px]">
-                    <span className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800">{b.hora}–{minutesToTime(fin(b))}</span>
-                    <span className={`text-[18px] font-bold ${paso ? "opacity-60" : ""}`} style={{ color: ARBOL_COL.seccion }}>{titulo}</span>
-                    {b.subarea && b.subarea !== titulo && <span className="text-xs italic text-neutral-500">{b.subarea}</span>}
-                    {actual && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-neutral-950">ahora</span>}
-                    {sel.length > 0 && !sel.every((k) => k.indexOf(b.id + "|") === 0) && (
-                      <button type="button" onClick={() => moverA(b.id)} className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-500 text-neutral-950">Mover acá ({sel.length})</button>
-                    )}
-                  </div>
-                  <div className="ml-1">
-                    {subs.map((st) => {
-                      const on = api.hecha(b, st.id);
-                      const k = claveSel(b, st);
-                      const elegido = sel.indexOf(k) !== -1;
-                      const tinta = st.c ? notaTinta(st.c, oscuro) : undefined;
-                      return (
-                        <RamaNota key={st.id} color={ARBOL_COL.seccion} ultimo={false}>
-                          <div className={`flex items-center gap-2.5 min-h-[40px] rounded-lg ${elegido ? "bg-amber-100/80 dark:bg-amber-500/15 ring-1 ring-amber-500" : ""}`}>
-                            {st.deDia ? (
-                              <span onPointerDown={(e) => empezarArrastre(e, b, st)} title="Arrastrar a otra actividad"
-                                className="shrink-0 w-6 h-8 -mr-1 flex items-center justify-center text-neutral-400 cursor-grab select-none" style={{ touchAction: "none" }}>⋮⋮</span>
-                            ) : <span className="shrink-0 w-6 -mr-1" />}
-                            <Caja on={on} onClick={() => api.toggle(dia, b, st.id)} label={on ? "Destachar" : "Tachar"} />
-                            {st.deDia && selModo ? (
-                              <button type="button" onClick={() => togSel(k)} className={`flex-1 min-w-0 text-left py-1.5 text-[15px] ${on ? "line-through text-neutral-400" : ""}`} style={on ? undefined : { color: tinta }}>
-                                {st.titulo}
-                              </button>
-                            ) : st.deDia && !on ? (
-                              <div className="flex-1 min-w-0" style={{ color: tinta }}>
-                                <ObjNotaInput valor={st.titulo}
-                                  onCambio={(t) => api.todo.editar(fecha, b.id, st.id, t)}
-                                  onBorrar={() => api.todo.borrar(fecha, b.id, st.id)}
-                                  onEnter={() => { const el = nuevosRef.current[clave]; if (el) el.focus(); }} />
-                              </div>
-                            ) : (
-                              <span className={`flex-1 min-w-0 py-1.5 text-[15px] ${on ? "line-through text-neutral-400" : ""}`} title="Subtarea de la actividad (se edita en Rutina / Obj. semanales)">{st.titulo}</span>
-                            )}
-                            {st.deDia && (
-                              <button type="button" onClick={() => api.todo.borrar(fecha, b.id, st.id)} aria-label="Borrar to-do"
-                                className="shrink-0 w-8 h-8 rounded-lg text-neutral-400 hover:text-red-500 flex items-center justify-center"><X size={14} /></button>
-                            )}
-                          </div>
-                        </RamaNota>
-                      );
-                    })}
-                    <RamaNota color={ARBOL_COL.seccion} ultimo>
-                      <div className="min-h-[40px] flex items-center pr-10 pl-[34px]">
-                        <ObjNotaInput esNuevo valor="" placeholder="+ to-do…"
-                          inputRef={(el) => { nuevosRef.current[clave] = el; }}
-                          onCambio={(t) => api.todo.agregar(fecha, b.id, t)} />
-                      </div>
-                    </RamaNota>
-                  </div>
-                  </div>
-                </RamaNota>
-              );
-            })}
-          </div>
+      <HojaZoom clave="zoomMiDia" justo>
+        <div className="bq-titulo" style={{ marginBottom: 10 }}>
+          <h2>{dObj.full || dia}{fechaTxt ? " " + fechaTxt.split(" ")[0] : ""}</h2>
+          {total > 0 && <span>{hechos} de {total} {total === 1 ? "tarea" : "tareas"}</span>}
         </div>
+        {linea.length === 0 && <p className="bq-suave">No hay bloques este día.</p>}
+        <div className="bq-linea">
+          {linea.map((x) => {
+            const b = x.b, color = bqColor(b);
+            return (
+              <BqMarco key={b.id} x={x} alto={42} abierto ahora={esHoy && minAhora >= x.ini && minAhora < x.fin} sobre={!!arrastre && arrastre.sobre === b.id}
+                hecho={api.bloqueHecho(dia, b.id)}
+                onCabecera={() => { if (sel.length) moverA(b.id); else { const el = nuevosRef.current[b.id]; if (el) el.focus(); } }}>
+                <div className="bq-cuerpo">
+                  <BqNotas x={x} />
+                  {sel.length > 0 && !sel.every((k) => k.indexOf(b.id + "|") === 0) && (
+                    <div className="bq-acciones"><button type="button" onClick={() => moverA(b.id)}>Mover acá ({sel.length})</button></div>
+                  )}
+                  {bqTareas(b).map((t) => {
+                    if (!t.propia) return <BqFilaTarea key={t.clave} t={t} b={b} dayKey={dia} fecha={fecha} api={api} color={color} />;
+                    const st = { id: t.sid, titulo: t.titulo }, on = bqHecha(api, b, t), k = claveSel(b, st), elegido = sel.indexOf(k) !== -1;
+                    const tinta = t.c ? notaTinta(t.c, oscuro) : undefined;
+                    return (
+                      <div key={t.clave} className="bq-tarea" style={elegido ? { outline: "2px solid var(--bq-oro)" } : undefined}>
+                        <button type="button" style={{ flex: "0 0 auto", paddingRight: 10 }} aria-pressed={on} aria-label={(on ? "Destildar " : "Tildar ") + t.titulo} onClick={() => api.toggle(dia, b, t.sid)}><BqCasilla on={on} color={color} /></button>
+                        {selModo || on
+                          ? <button type="button" onClick={() => (selModo ? togSel(k) : api.toggle(dia, b, t.sid))} className={"flex-1 min-w-0 text-left min-h-[44px] text-[13.5px]" + (on ? " bq-hecha" : "")} style={on ? undefined : { color: tinta }}>{t.titulo}</button>
+                          : <div className="flex-1 min-w-0" style={{ color: tinta }}>
+                              <ObjNotaInput valor={t.titulo} onCambio={(v) => api.todo.editar(fecha, b.id, t.sid, v)} onBorrar={() => api.todo.borrar(fecha, b.id, t.sid)}
+                                onEnter={() => { const el = nuevosRef.current[b.id]; if (el) el.focus(); }} />
+                            </div>}
+                        <span onPointerDown={(e) => empezarArrastre(e, b, st)} title="Arrastrar a otro bloque" className="shrink-0 w-8 h-11 flex items-center justify-center cursor-grab select-none" style={{ touchAction: "none", color: "var(--bq-suave)" }}>⋮⋮</span>
+                        <button type="button" className="bq-x" aria-label={"Borrar " + t.titulo} onClick={() => api.todo.borrar(fecha, b.id, t.sid)}><X size={15} /></button>
+                      </div>
+                    );
+                  })}
+                  <BqCampo nombre={bqNombre(b)} color={color} inputRef={(el) => { nuevosRef.current[b.id] = el; }} onAgregar={(l) => l.forEach((t) => api.todo.agregar(fecha, b.id, t))} />
+                </div>
+              </BqMarco>
+            );
+          })}
+        </div>
+        <div style={{ marginTop: 10 }}>
+          {nuevo ? <AgregarPanel key={dia} dayKey={dia} api={api} inicial={{ modo: "tiempo" }} onCerrar={() => setNuevo(false)} />
+            : <button type="button" className="bq-agregar" onClick={() => setNuevo(true)}><Plus size={16} /> Agregar un bloque</button>}
+        </div>
+        <BqNoEntran desplazados={crudo.desplazados} />
       </HojaZoom>
     </div>
   );
@@ -16424,17 +15988,18 @@ const AYUDA = {
     ],
   },
   dia: {
-    que: "La jornada de hoy, en orden. Es la pantalla de trabajo: se abre acá y se va tachando.",
+    que: "La jornada como una línea de bloques: el nombre y el color dicen de qué es cada momento, y adentro va la lista de lo que hacés ahí.",
     botones: [
-      ["Círculo a la izquierda", "tacha la actividad como hecha. Se limpia solo al empezar la semana."],
-      ["Lapicito", "cambia esta actividad SÓLO para esta semana. La rutina no se toca."],
-      ["+ Agregar", "crea una actividad suelta para hoy. Se borra con “Reiniciar semana”."],
-      ["Avisarme antes de que empiece", "casillero dentro del formulario: prende la notificación de esa actividad y deja elegir cuántos minutos antes. La campanita 🔔 hace lo mismo sobre una actividad ya creada."],
-      ["Checkbox de subtarea", "marca un paso dentro del bloque; se ve igual acá, en Semana y en Obj. semanales."],
+      ["Tocar un bloque", "lo abre para escribirle tareas (Enter agrega y sigue; pegar varios renglones crea varias), marcarlo hecho, editarlo o ponerle aviso."],
+      ["“30 min libres”", "crea un bloque en ese hueco."],
+      ["Agregar", "una tarea dentro de un bloque (sólo ese día o siempre, en la rutina) o algo que ocupa tiempo. Antes de guardar dice qué le pasa a la rutina."],
+      ["Quedó sin hacer", "lo que anotaste en bloques que ya pasaron: pasalo al próximo día o tildalo."],
+      ["Tareas sin bloque", "objetivos de la semana sin horario. “Poner” los cuelga del próximo bloque de su sección; “Elegir” les pone día y hora."],
     ],
     reglas: [
       "Lo que edités acá vale para esta semana. Para cambiar la estructura de fondo, andá a Rutina.",
-      "Un objetivo con día + hora manda sobre la rutina y ocupa su franja.",
+      "Lo que ocupa tiempo (evento, objetivo con hora, Google Calendar) manda sobre la rutina.",
+      "Mi día, Semana y Notas › Mi día muestran lo mismo: tildar en una es tildar en todas.",
     ],
   },
   organizar: {
@@ -16454,15 +16019,17 @@ const AYUDA = {
     ],
   },
   semana: {
-    que: "La grilla de los 7 días por franja horaria. Sirve para ver el equilibrio de la semana de un vistazo.",
+    que: "Los 7 días en paralelo, cada uno como una línea de bloques. En el celular se ve un día por vez.",
     botones: [
-      ["Click en un bloque", "concreta qué hacés en esa franja ESTA semana (la rutina queda intacta)."],
-      ["Click en una celda vacía", "crea una actividad para ese día."],
+      ["Tocar un bloque", "lo abre para escribirle tareas, marcarlo hecho o editarlo."],
+      ["Tocar un hueco", "crea un bloque a esa hora, sólo esta semana."],
+      ["Editar semana", "tocar un bloque lo edita, y arrastrar su borde de abajo le cambia la duración."],
+      ["Tocar el nombre del día", "abre ese día en Mi día."],
       ["Reiniciar semana", "borra las concreciones y las actividades sueltas, y desagenda los objetivos no acoplados a la rutina; queda la rutina y lo acoplado a ella."],
-      ["Volver a la rutina", "deshace la concreción de un bloque puntual."],
     ],
     reglas: [
-      "En cada bloque, el renglón grande es lo concreto de esta semana y el chico en itálica es la sección de la rutina.",
+      "Las horas no miden todas lo mismo: cada una se estira lo justo para que entren las tareas de sus bloques, igual en los siete días.",
+      "Dos bloques que se cruzan van uno al lado del otro; nunca uno adentro del otro.",
       "Nada de lo que hagas acá cambia la pestaña Rutina.",
     ],
   },
@@ -17558,6 +17125,13 @@ function App() {
     editar: (fecha, bloqueId, id, titulo) => opTodoDia(fecha, bloqueId, (l) => l.map((t) => (t.id === sinTd(id) ? { ...t, titulo } : t))),
     borrar: (fecha, bloqueId, id) => opTodoDia(fecha, bloqueId, (l) => l.filter((t) => t.id !== sinTd(id))),
     toggle: (fecha, bloqueId, id) => opTodoDia(fecha, bloqueId, (l) => l.map((t) => (t.id === sinTd(id) ? { ...t, hecha: !t.hecha } : t))),
+    // De un día a otro (lo que quedó sin hacer).
+    pasar: (fecha, bloqueId, id, fecha2, bloqueId2) => {
+      const t = (((TODOS_DIA[fecha] || {})[idBase(bloqueId)]) || []).find((x) => x.id === sinTd(id));
+      if (!t || !fecha2) return;
+      opTodoDia(fecha, bloqueId, (l) => l.filter((x) => x.id !== t.id));
+      opTodoDia(fecha2, bloqueId2, (l) => l.concat([t]));
+    },
     // items: [{ bloqueId, id }] → todos al final de la actividad `destino`, en el orden elegido.
     mover: (fecha, items, destino) => grupoTodoDia(fecha, items, (dia) => {
       const d = idBase(destino), movidos = [];
@@ -17876,12 +17450,51 @@ function App() {
   // Para la nota "Mi día": la agenda de cualquier día de esta semana, armada
   // igual que en la pestaña Mi día, y el tilde de cada subtarea con la misma
   // regla (to-do del día / subtarea de objetivo / checklist de la rutina).
+  // Tarea predeterminada de un bloque de la rutina: aparece todas las semanas.
+  function fijarTareaEnRutina(dayKey, b, titulo) {
+    const id = idBase(b.id), nueva = { id: "st-" + Date.now().toString(36), titulo };
+    const propias = (b.subtareas || []).filter((x) => !x.deDia && !x.deObjetivo);
+    // Si esta semana (o este día) el bloque tiene un checklist editado, ése tapa
+    // al de la rutina: la tarea se suma también ahí para que se vea ya.
+    const ks = semanaKeyDe(new Date()) + "::" + dayKey + "::" + b.id;
+    if (SEMANA_OVERRIDES[ks] && SEMANA_OVERRIDES[ks].subtareas) {
+      SEMANA_OVERRIDES[ks] = { ...SEMANA_OVERRIDES[ks], subtareas: SEMANA_OVERRIDES[ks].subtareas.concat([nueva]) };
+      saveState("martin:semana_overrides", SEMANA_OVERRIDES);
+    }
+    if (id.indexOf("custom-") === 0) {
+      BLOQUES_CUSTOM[dayKey] = (BLOQUES_CUSTOM[dayKey] || []).map((x) => (x.id === id ? { ...x, subtareas: (x.subtareas || []).concat([nueva]) } : x));
+      saveState("martin:bloques_custom", BLOQUES_CUSTOM);
+    } else {
+      const gen = id.indexOf("gen-") === 0;
+      let toco = false;
+      (gen ? DIAS.map((d) => d.key) : [dayKey]).forEach((d) => {
+        const k = d + "::" + id, ov = RUTINA_OVERRIDES[k];
+        if (gen && !(ov && ov.subtareas)) return;
+        RUTINA_OVERRIDES[k] = { ...(ov || {}), subtareas: ((ov && ov.subtareas) || propias).concat([nueva]) };
+        toco = true;
+      });
+      if (toco) saveState("martin:rutina_overrides", RUTINA_OVERRIDES);
+      if (gen) {
+        const g = (rutinaGeneral || []).find((x) => "gen-" + x.id === id);
+        if (g) editarRutinaGeneral(g.id, { subtareas: (g.subtareas || []).concat([nueva]) });
+      }
+    }
+    setRutinaTick((t) => t + 1);
+  }
+
   const notaDiaApi = {
     hoyKey: currentDayKey(now),
     fechaDe: (dayKey) => { const i = DIAS.findIndex((d) => d.key === dayKey); const wd = getWeekDates(now); return wd[i] ? fechaISOde(wd[i]) : null; },
     agenda: (dayKey) => {
       const i = DIAS.findIndex((d) => d.key === dayKey); const wd = getWeekDates(now);
-      return buildDayAgenda(dayKey, objetivosVigentes(objetivosVista, taxonomia), semanaKeyDe(now), wd[i] ? fechaISOde(wd[i]) : null, { gcal: true });
+      const vigentes = objetivosVigentes(objetivosVista, taxonomia);
+      const ag = buildDayAgenda(dayKey, vigentes, semanaKeyDe(now), wd[i] ? fechaISOde(wd[i]) : null, { gcal: true, conCumplidos: true });
+      // Un objetivo ya cumplido sigue a la vista, tildado, en su bloque.
+      vigentes.filter((o) => o.completado).forEach((o) => acoplesDe(o).filter((a) => a.dia === dayKey).forEach((a) => {
+        const b = ag.find((x) => idBase(x.id) === idBase(a.bloqueId));
+        if (b) b.acopladosHechos = (b.acopladosHechos || []).concat([{ id: o.id, titulo: itemTitulo(o) || o.tarea || o.subseccion || o.seccion }]);
+      }));
+      return ag;
     },
     hecha: (b, sid) => {
       if (String(sid).indexOf("td-") === 0) return !!((b.subtareas || []).find((x) => x.id === sid) || {}).hecha;
@@ -17889,7 +17502,9 @@ function App() {
         const o = objetivosVista.find((x) => String(x.id) === String(b.objetivoId));
         return !!(((o && o.subtareas) || []).find((x) => String(x.id) === String(sid)) || {}).hecha;
       }
-      return !!checklists[`${b.id}-${sid}`];
+      // Subtarea de un objetivo acoplado: el tilde es del objetivo, no del bloque.
+      const st = (b.subtareas || []).find((x) => x.id === sid);
+      return !!(st && st.deObjetivo != null && st.hecha) || !!checklists[`${b.id}-${sid}`];
     },
     toggle: (dayKey, b, sid) => {
       if (String(sid).indexOf("td-") === 0) { todoDiaApi.toggle(notaDiaApi.fechaDe(dayKey), b.id, sid); return; }
@@ -17901,8 +17516,31 @@ function App() {
         return;
       }
       const k = `${b.id}-${sid}`;
+      const st = (b.subtareas || []).find((x) => x.id === sid);
+      if (st && st.deObjetivo != null) {
+        const queda = !notaDiaApi.hecha(b, sid);
+        setObjetivosPersist((prev) => prev.map((x) => (x.id === st.deObjetivo
+          ? { ...x, subtareas: (x.subtareas || []).map((y, i) => ((y.id || `acs-${x.id}-${i}`) === sid ? { ...y, hecha: queda } : y)) } : x)));
+        if (checklists[k]) setChecklistsState((prev) => ({ ...prev, [k]: false }));
+        return;
+      }
       setChecklistsState((prev) => ({ ...prev, [k]: !prev[k] }));
     },
+    objetivoHecho: (id) => !!(objetivosVista.find((x) => x.id === id) || {}).completado,
+    toggleObjetivo: (id) => toggleBloqueHecho(null, "obj-" + id),
+    cambiarObjetivo: (id, cambios) => setObjetivosPersist((prev) => prev.map((x) => (x.id === id ? { ...x, ...cambios } : x))),
+    // Colgar un objetivo de un bloque de la rutina: el acople de siempre.
+    ponerEnBloque: (id, dia, b) => {
+      const a = { dia, bloqueId: b.id, titulo: bqNombre(b), hora: b.hora, duracion: b.duracion };
+      notaDiaApi.cambiarObjetivo(id, { dia, hora: b.hora, duracion: b.duracion, acoples: [a], acople: a });
+    },
+    bloqueHecho: esBloqueHecho,
+    toggleBloque: toggleBloqueHecho,
+    editarBloque: editarBloqueSemana,
+    volverARutina: quitarEdicionSemana,
+    agregarBloque: agregarBloqueCustom,
+    esDeRutina: (b) => b.tipo === "general" || b.tipo === "bloque" || (b.tipo === "custom" && !b.origenSemana),
+    fijarEnRutina: fijarTareaEnRutina,
     todo: todoDiaApi,
     rutinaTick,
   };
@@ -18084,7 +17722,7 @@ function App() {
   return (
     <div className="min-h-screen bg-[#F4EFE4] dark:bg-[#0E0D0A] text-neutral-900 dark:text-neutral-100">
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         body { font-family: 'Instrument Sans', system-ui, sans-serif; }
         .font-serif { font-family: 'Bricolage Grotesque', system-ui, sans-serif; letter-spacing: -0.02em; }
         ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -18265,21 +17903,13 @@ function App() {
             objetivos={objetivos}
             objetivosVista={objetivosVista}
             setObjetivos={setObjetivosPersist}
-            onToggleRecurrente={toggleRecurrenteObjetivo}
-            onToggleSubRecurrente={toggleSubRecurrente}
             taxonomia={taxonomia}
-            checklists={checklists}
-            setChecklists={setChecklistsState}
             weekDates={weekDates}
             rutinaTick={rutinaTick}
             asignarObjetivo={asignarObjetivo}
-            onEditarBloque={editarBloqueSemana}
-            onAgregarBloque={agregarBloqueCustom}
-            esBloqueHecho={esBloqueHecho}
-            toggleBloqueHecho={toggleBloqueHecho}
             cosasDeLaSemana={cosasDeLaSemana}
             onDeshacerSemana={quitarEdicionSemana}
-            onTodoDia={todoDiaApi}
+            api={notaDiaApi}
           />
         )}
         {tab === "organizar" && (
@@ -18310,7 +17940,6 @@ function App() {
             setTab={setTab}
             rutinaTick={rutinaTick}
             onEditarBloque={editarBloqueSemana}
-            onAgregarBloque={agregarBloqueCustom}
             onVolverARutina={quitarEdicionSemana}
             asignarObjetivo={asignarObjetivo}
             setObjetivos={setObjetivosPersist}
@@ -18319,7 +17948,7 @@ function App() {
             cuentaSemana={cuentaSemana}
             cosasDeLaSemana={cosasDeLaSemana}
             onDeshacerSemana={quitarEdicionSemana}
-            onTodoDia={todoDiaApi}
+            api={notaDiaApi}
           />
         )}
         {tab === "rutina" && (
