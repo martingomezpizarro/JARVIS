@@ -571,6 +571,9 @@
     .bq-ahora:not(.bq-abs) .bq-tarea > button:first-child > span:last-child, .bq-ahora:not(.bq-abs) .bq-nota { position: relative; z-index: 4; background: var(--bq-cuerpo); justify-self: start; padding-right: 8px; }
     .bq-ahora:not(.bq-abs) .bq-casilla, .bq-ahora:not(.bq-abs) .bq-x, .bq-ahora:not(.bq-abs) .bq-acciones > * { position: relative; z-index: 4; background-color: var(--bq-cuerpo); }
     .bq-ahora:not(.bq-abs) .bq-acciones > button[aria-pressed="true"] { background: var(--bq-tinta); }
+    .jv-bq select.bq-poner { background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; border: 1px solid var(--bq-linea); padding: 0 8px; min-height: 40px; }
+    .jv-bq select.bq-poner option { background: var(--bq-panel); color: var(--bq-tinta); }
+    @media (min-width: 1080px) { .bq-costado { position: sticky; top: 56px; align-self: start; max-height: calc(100vh - 72px); overflow-y: auto; } }
     .bq-aqui-sem { left: 0; right: 0; z-index: 0; }
     .bq-aqui-sem::after { height: 1px; top: 0; box-shadow: none; opacity: .45; }
     .bq-aqui-eje b { left: auto; right: 2px; min-width: 40px; font-size: 11px; }
@@ -4437,10 +4440,9 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
 
   const [agregar, setAgregar] = useState(null);      // { modo, hora, duracion }
   const [verTodas, setVerTodas] = useState(false);
-  const [verAntes, setVerAntes] = useState(false);
   const [aviso, setAviso] = useState(null);          // { texto, deshacer }
   const refAgregar = useRef(null);
-  useEffect(() => { setAgregar(null); setAviso(null); setVerAntes(false); }, [selectedDay]);
+  useEffect(() => { setAgregar(null); setAviso(null); }, [selectedDay]);
   useEffect(() => { if (agregar && refAgregar.current) refAgregar.current.scrollIntoView({ block: "nearest" }); }, [agregar]);
   const abrirHueco = (h) => setAgregar({ modo: "tiempo", hora: bqHoraISO(h.desde), duracion: h.hasta - h.desde });
 
@@ -4455,9 +4457,21 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   const semana = useMemo(() => DIAS.map((d) => api.agenda(d.key)), [vista, rutinaTick, gcalVer, hoyKey, semKey]);
   const agenda = semana[dayIdx];
   const linea = bqLinea(agenda);
-  const pasados = esHoy ? linea.filter((x) => x.fin <= minAhora) : [];
+  const yaFue = dayIdx < hoyIdx;
+  const pasados = esHoy ? linea.filter((x) => x.fin <= minAhora) : yaFue ? linea : [];
   const actual = esHoy ? linea.filter((x) => !x.b.libre).find((x) => minAhora >= x.ini && minAhora < x.fin) : null;
-  const resto = esHoy ? linea.filter((x) => x.fin > minAhora && x !== actual) : linea;
+  // Al abrir hoy se arranca en la hora actual, con lo que ya pasó justo arriba.
+  const refPagina = useRef(null);
+  useEffect(() => {
+    if (!esHoy) return;
+    const f = requestAnimationFrame(() => {
+      const el = refPagina.current && refPagina.current.querySelector(".bq-aqui");
+      if (!el || window.scrollY > 0) return;
+      const y = el.getBoundingClientRect().top;
+      if (y > window.innerHeight * 0.65) window.scrollTo(0, Math.round(y - window.innerHeight * 0.45));
+    });
+    return () => cancelAnimationFrame(f);
+  }, [selectedDay, linea.length > 0]);
   const todas = linea.reduce((l, x) => l.concat(bqTareas(x.b).map((t) => bqHecha(api, x.b, t))), []);
 
   // Lo que quedó sin tildar en bloques que ya pasaron. Sólo lo que se anotó para
@@ -4470,9 +4484,12 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   // A dónde pasa: el mismo bloque en el próximo día que lo tenga; si no, el
   // primero de la misma área.
   function proximo(b) {
-    const cand = (f) => { for (let k = dayIdx + 1; k < 7; k++) { const o = (semana[k] || []).find(f); if (o) return { k, b: o }; } return null; };
+    const cand = (f) => { for (let k = Math.max(dayIdx + 1, hoyIdx); k < 7; k++) { const o = (semana[k] || []).find(f); if (o) return { k, b: o }; } return null; };
     return cand((o) => idBase(o.id) === idBase(b.id)) || cand((o) => o.area === b.area && !o.libre);
   }
+
+  // Lo anotado en un bloque que ese día al final no está (lo tapó un evento, se ocultó).
+  const sinLugar = api.anotadasSinBloque(fechaSel, agenda);
 
   // Tareas sin bloque: urgentes, las de este día sin hora, las que no tienen
   // día y las que quedaron colgadas de un bloque que ese día ya no está.
@@ -4485,7 +4502,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   function sugerir(o) {
     if (o.esRecurrente) return null;
     let mejor = null;
-    for (let k = Math.min(hoyIdx, dayIdx); k < 7; k++) {
+    for (let k = hoyIdx; k < 7; k++) {
       (semana[k] || []).forEach((b) => {
         if (!api.esDeRutina(b) || (k === hoyIdx && timeToMinutes(b.hora) + b.duracion <= minAhora)) return;
         const nivel = nivelCoincidencia(b, o);
@@ -4500,7 +4517,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     const o = objetivos.find((x) => String(x.id) === String(id));
     if (o) { setEditObjetivo(o); window.scrollTo({ top: 0, behavior: "smooth" }); }
   }
-  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
+  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, minAhora: esHoy ? minAhora : null, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
   const colorActual = actual ? bqColor(actual.b) : null;
   const tareasActual = actual ? bqTareas(actual.b) : [];
   const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
@@ -4543,13 +4560,12 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       )}
       <div className="bq-gcal"><GCalRenglonDia todoElDia={gcalTodoElDia} /></div>
 
-      <div className={"bq-pagina" + (quedaron.length + sueltas.length + pasados.length ? "" : " bq-sola")}>
+      <div className={"bq-pagina" + (quedaron.length + sueltas.length + sinLugar.length ? "" : " bq-sola")} ref={refPagina}>
       <div className="space-y-5">
 
       {linea.length === 0 && <p className="bq-suave">Todavía no hay bloques este día.</p>}
 
-      <div className="bq-linea bq-borde">
-        {actual && (
+      <LineaBloques borde linea={linea} {...lineaProps} foco={actual && (
           <div className="bq-fila">
           <div className="bq-hora"><b>{bqHora(actual.ini)}</b><span>{bqDur(actual.fin - actual.ini)}</span></div>
           <section className="bq-caja bq-ahora" style={{ background: bqCuerpo(colorActual), "--bq-cuerpo": bqCuerpo(colorActual) }}>
@@ -4578,11 +4594,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
           </section>
           <BqAqui min={minAhora} parte={(minAhora - actual.ini) / (actual.fin - actual.ini)} />
           </div>
-        )}
-        {!actual && esHoy && linea.length > 0 && <BqAquiSola min={minAhora} />}
-        {!actual && esHoy && linea.length > 0 && <p className="bq-suave" style={{ padding: "2px 12px 8px 58px" }}>{resto.length ? `Libre. Sigue a las ${bqHora(resto[0].ini)}.` : "No quedan bloques por hoy."}</p>}
-        <LineaBloques linea={resto} {...lineaProps} />
-      </div>
+        )} />
       <BqNoEntran desplazados={agenda.desplazados} />
 
       <div ref={refAgregar}>
@@ -4612,7 +4624,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
                           const f2 = api.fechaDe(DIAS[prox.k].key);
                           api.todo.pasar(fechaSel, x.b.id, t.sid, f2, prox.b.id);
                           setAviso({ texto: `Pasó a ${bqNombre(prox.b)}, ${DIAS[prox.k].full.toLowerCase()} ${bqHora(timeToMinutes(prox.b.hora))}`, deshacer: () => api.todo.pasar(f2, prox.b.id, t.sid, fechaSel, x.b.id) });
-                        }}>{prox.k === dayIdx + 1 ? "Pasar a mañana" : "Pasar al " + DIAS[prox.k].full.toLowerCase()}</button>
+                        }}>{prox.k === hoyIdx ? "Pasar a hoy" : prox.k === hoyIdx + 1 ? "Pasar a mañana" : "Pasar al " + DIAS[prox.k].full.toLowerCase()}</button>
                       )}
                       <button type="button" onClick={() => bqTildar(api, selectedDay, x.b, t)}>Ya está hecho</button>
                     </div>
@@ -4624,6 +4636,24 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
         </div>
       )}
 
+      {sinLugar.length > 0 && (
+        <div>
+          <h3 className="bq-sub" style={{ marginBottom: 2 }}>Anotado en bloques que no están</h3>
+          <p className="bq-suave">El bloque donde lo escribiste salió de este día. Tildalo o pasalo a otro.</p>
+          {sinLugar.map((t) => (
+            <div key={t.bloqueId + t.id} className={"bq-suelta" + (t.hecha ? " bq-listo" : "")}>
+              <button type="button" aria-pressed={!!t.hecha} aria-label={"Marcar hecho: " + t.titulo} onClick={() => api.todo.toggle(fechaSel, t.bloqueId, t.id)}><BqCasilla color="var(--bq-tinta)" on={!!t.hecha} /></button>
+              <div style={t.hecha ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{t.titulo}</div>
+              <select className="bq-poner" style={{ maxWidth: 130 }} value="" aria-label={"Pasar a otro bloque: " + t.titulo}
+                onChange={(e) => e.target.value && api.todo.mover(fechaSel, [{ bloqueId: t.bloqueId, id: t.id }], e.target.value)}>
+                <option value="">Pasar a…</option>
+                {linea.filter((x) => !x.b.libre).map((x) => <option key={x.b.id} value={x.b.id}>{bqHora(x.ini)} {bqNombre(x.b)}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+
       {sueltas.length > 0 && (
         <div>
           <h3 className="bq-sub" style={{ marginBottom: 2 }}>Tareas sin bloque</h3>
@@ -4632,7 +4662,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
             const s = sugerir(o), c = colorDeBloque(o.categoria);
             return (
               <div key={o.id} className="bq-suelta">
-                <button type="button" aria-label={"Marcar hecho: " + itemTitulo(o)} onClick={() => api.toggleObjetivo(o.id)}><BqCasilla color={c} on={false} /></button>
+                <button type="button" aria-label={"Marcar hecho: " + itemTitulo(o)} onClick={() => { api.toggleObjetivo(o.id); setAviso({ texto: `“${itemTitulo(o)}” quedó hecho`, deshacer: () => api.toggleObjetivo(o.id) }); }}><BqCasilla color={c} on={false} /></button>
                 <div>
                   {o.prioridad === "urgente" && <b className="text-red-600 dark:text-red-400">Urgente. </b>}{itemTitulo(o) || o.tarea || o.subseccion || o.seccion}
                   <small>{s ? `${bqNombre(s.b)}, ${s.dia.es.toLowerCase()} ${bqHora(timeToMinutes(s.b.hora))}` : [o.categoria, o.seccion].filter(Boolean).join(" › ")}</small>
@@ -4654,14 +4684,6 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
         </div>
       )}
 
-      {pasados.length > 0 && (
-        <div className="space-y-2">
-          <button type="button" className="bq-agregar" style={{ justifyContent: "space-between", padding: "0 14px" }} aria-expanded={verAntes} onClick={() => setVerAntes(!verAntes)}>
-            <span>Más temprano, {pasados.length} {pasados.length === 1 ? "bloque" : "bloques"}</span><span>{verAntes ? "Ocultar" : "Ver"}</span>
-          </button>
-          {verAntes && <LineaBloques borde linea={pasados} {...lineaProps} />}
-        </div>
-      )}
       </div>
       </div>
     </div>
@@ -5327,7 +5349,7 @@ function BqHueco({ desde, hasta, onAgregar, ahora }) {
     <div className="bq-fila">
       <div className="bq-hora"><span>{bqHora(desde)}</span></div>
       <button type="button" className="bq-hueco" style={{ minHeight: ahora != null ? Math.max(bqAlto(min), 92) : bqAlto(min) }} onClick={onAgregar} aria-label={`Agregar un bloque a las ${bqHora(desde)}`}>
-        <span>{bqDur(min)} libres</span><Plus size={15} />
+        <span>{ahora != null ? `Libre hasta las ${bqHora(hasta)}` : `${bqDur(min)} libres`}</span><Plus size={15} />
       </button>
       {ahora != null && <BqAqui min={ahora} parte={(ahora - desde) / min} />}
     </div>
@@ -5417,7 +5439,7 @@ function bqDondeEstoy(linea, min) {
   return sig > 0 && linea[sig].hueco ? { hueco: sig } : { suelta: sig };
 }
 
-function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
+function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo, foco }) {
   const aqui = bqDondeEstoy(linea, minAhora);
   return (
     <div className={"bq-linea" + (borde ? " bq-borde" : "")}>
@@ -5425,7 +5447,7 @@ function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onE
         <React.Fragment key={x.b.id}>
           {aqui.suelta === i && <BqAquiSola min={minAhora} />}
           {x.hueco && i > 0 && <BqHueco desde={x.hueco.desde} hasta={x.hueco.hasta} onAgregar={() => onHueco(x.hueco)} ahora={aqui.hueco === i ? minAhora : null} />}
-          <BloqueLinea x={x} dayKey={dayKey} fecha={fecha} api={api} onEditarObjetivo={onEditarObjetivo} ahora={aqui.bloque === i ? minAhora : null} />
+          {foco && aqui.bloque === i ? foco : <BloqueLinea x={x} dayKey={dayKey} fecha={fecha} api={api} onEditarObjetivo={onEditarObjetivo} ahora={aqui.bloque === i ? minAhora : null} />}
         </React.Fragment>
       ))}
       {linea.length > 0 && aqui.suelta === linea.length && <BqAquiSola min={minAhora} />}
@@ -16137,9 +16159,10 @@ const AYUDA = {
     que: "La jornada como una línea de bloques: el nombre y el color dicen de qué es cada momento, y adentro va la lista de lo que hacés ahí.",
     botones: [
       ["Tocar un bloque", "lo abre para escribirle tareas (Enter agrega y sigue; pegar varios renglones crea varias), marcarlo hecho, editarlo o ponerle aviso."],
+      ["Subir", "muestra lo que ya pasó hoy, en su lugar: ahí podés tildar lo que hiciste, corregir un tilde o anotar algo que faltó."],
       ["“30 min libres”", "crea un bloque en ese hueco."],
       ["Agregar", "una tarea dentro de un bloque (sólo ese día o siempre, en la rutina) o algo que ocupa tiempo. Antes de guardar dice qué le pasa a la rutina."],
-      ["Quedó sin hacer", "lo que anotaste en bloques que ya pasaron: pasalo al próximo día o tildalo."],
+      ["Quedó sin hacer", "lo que anotaste en bloques que ya pasaron, hoy o en otro día de la semana: pasalo para adelante o tildalo."],
       ["Tareas sin bloque", "objetivos de la semana sin horario. “Poner” los cuelga del próximo bloque de su sección; “Elegir” les pone día y hora."],
     ],
     reglas: [
@@ -17651,6 +17674,11 @@ function App() {
       // Subtarea de un objetivo acoplado: el tilde es del objetivo, no del bloque.
       const st = (b.subtareas || []).find((x) => x.id === sid);
       return !!(st && st.deObjetivo != null && st.hecha) || !!checklists[`${b.id}-${sid}`];
+    },
+    anotadasSinBloque: (fecha, agenda) => {
+      const estan = {}, dia = TODOS_DIA[fecha] || {};
+      (agenda || []).forEach((b) => { estan[idBase(b.id)] = true; });
+      return Object.keys(dia).filter((k) => !estan[k]).reduce((l, k) => l.concat(dia[k].map((t) => ({ ...t, bloqueId: k }))), []);
     },
     toggle: (dayKey, b, sid) => {
       if (String(sid).indexOf("td-") === 0) { todoDiaApi.toggle(notaDiaApi.fechaDe(dayKey), b.id, sid); return; }

@@ -570,6 +570,9 @@
     .bq-ahora:not(.bq-abs) .bq-tarea > button:first-child > span:last-child, .bq-ahora:not(.bq-abs) .bq-nota { position: relative; z-index: 4; background: var(--bq-cuerpo); justify-self: start; padding-right: 8px; }
     .bq-ahora:not(.bq-abs) .bq-casilla, .bq-ahora:not(.bq-abs) .bq-x, .bq-ahora:not(.bq-abs) .bq-acciones > * { position: relative; z-index: 4; background-color: var(--bq-cuerpo); }
     .bq-ahora:not(.bq-abs) .bq-acciones > button[aria-pressed="true"] { background: var(--bq-tinta); }
+    .jv-bq select.bq-poner { background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; border: 1px solid var(--bq-linea); padding: 0 8px; min-height: 40px; }
+    .jv-bq select.bq-poner option { background: var(--bq-panel); color: var(--bq-tinta); }
+    @media (min-width: 1080px) { .bq-costado { position: sticky; top: 56px; align-self: start; max-height: calc(100vh - 72px); overflow-y: auto; } }
     .bq-aqui-sem { left: 0; right: 0; z-index: 0; }
     .bq-aqui-sem::after { height: 1px; top: 0; box-shadow: none; opacity: .45; }
     .bq-aqui-eje b { left: auto; right: 2px; min-width: 40px; font-size: 11px; }
@@ -4017,13 +4020,11 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   }, [objetivos]);
   const [agregar, setAgregar] = useState(null);
   const [verTodas, setVerTodas] = useState(false);
-  const [verAntes, setVerAntes] = useState(false);
   const [aviso, setAviso] = useState(null);
   const refAgregar = useRef(null);
   useEffect(() => {
     setAgregar(null);
     setAviso(null);
-    setVerAntes(false);
   }, [selectedDay]);
   useEffect(() => {
     if (agregar && refAgregar.current) refAgregar.current.scrollIntoView({ block: "nearest" });
@@ -4038,9 +4039,20 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   const semana = useMemo(() => DIAS.map((d) => api.agenda(d.key)), [vista, rutinaTick, gcalVer, hoyKey, semKey]);
   const agenda = semana[dayIdx];
   const linea = bqLinea(agenda);
-  const pasados = esHoy ? linea.filter((x) => x.fin <= minAhora) : [];
+  const yaFue = dayIdx < hoyIdx;
+  const pasados = esHoy ? linea.filter((x) => x.fin <= minAhora) : yaFue ? linea : [];
   const actual = esHoy ? linea.filter((x) => !x.b.libre).find((x) => minAhora >= x.ini && minAhora < x.fin) : null;
-  const resto = esHoy ? linea.filter((x) => x.fin > minAhora && x !== actual) : linea;
+  const refPagina = useRef(null);
+  useEffect(() => {
+    if (!esHoy) return;
+    const f = requestAnimationFrame(() => {
+      const el = refPagina.current && refPagina.current.querySelector(".bq-aqui");
+      if (!el || window.scrollY > 0) return;
+      const y = el.getBoundingClientRect().top;
+      if (y > window.innerHeight * 0.65) window.scrollTo(0, Math.round(y - window.innerHeight * 0.45));
+    });
+    return () => cancelAnimationFrame(f);
+  }, [selectedDay, linea.length > 0]);
   const todas = linea.reduce((l, x) => l.concat(bqTareas(x.b).map((t) => bqHecha(api, x.b, t))), []);
   const quedaron = [];
   pasados.forEach((x) => {
@@ -4051,7 +4063,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   });
   function proximo(b) {
     const cand = (f) => {
-      for (let k = dayIdx + 1; k < 7; k++) {
+      for (let k = Math.max(dayIdx + 1, hoyIdx); k < 7; k++) {
         const o = (semana[k] || []).find(f);
         if (o) return { k, b: o };
       }
@@ -4059,6 +4071,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
     };
     return cand((o) => idBase(o.id) === idBase(b.id)) || cand((o) => o.area === b.area && !o.libre);
   }
+  const sinLugar = api.anotadasSinBloque(fechaSel, agenda);
   const sueltas = useMemo(() => {
     const deBloqueQueNoEsta = (o) => {
       const a = acoplesDe(o).filter((x) => x.dia === selectedDay);
@@ -4070,7 +4083,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
   function sugerir(o) {
     if (o.esRecurrente) return null;
     let mejor = null;
-    for (let k = Math.min(hoyIdx, dayIdx); k < 7; k++) {
+    for (let k = hoyIdx; k < 7; k++) {
       (semana[k] || []).forEach((b) => {
         if (!api.esDeRutina(b) || k === hoyIdx && timeToMinutes(b.hora) + b.duracion <= minAhora) return;
         const nivel = nivelCoincidencia(b, o);
@@ -4087,7 +4100,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }
-  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
+  const lineaProps = { dayKey: selectedDay, fecha: fechaSel, api, minAhora: esHoy ? minAhora : null, onHueco: abrirHueco, onEditarObjetivo: editarObjetivo };
   const colorActual = actual ? bqColor(actual.b) : null;
   const tareasActual = actual ? bqTareas(actual.b) : [];
   const ocultas = (cosasDeLaSemana ? cosasDeLaSemana() : []).filter((c) => c.oculto && c.dia === selectedDay);
@@ -4104,7 +4117,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       seccionesPorCategoria,
       subseccionesPorSeccion
     }
-  ), /* @__PURE__ */ React.createElement("div", { className: "bq-gcal" }, /* @__PURE__ */ React.createElement(GCalRenglonDia, { todoElDia: gcalTodoElDia })), /* @__PURE__ */ React.createElement("div", { className: "bq-pagina" + (quedaron.length + sueltas.length + pasados.length ? "" : " bq-sola") }, /* @__PURE__ */ React.createElement("div", { className: "space-y-5" }, linea.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "bq-suave" }, "Todav\xEDa no hay bloques este d\xEDa."), /* @__PURE__ */ React.createElement("div", { className: "bq-linea bq-borde" }, actual && /* @__PURE__ */ React.createElement("div", { className: "bq-fila" }, /* @__PURE__ */ React.createElement("div", { className: "bq-hora" }, /* @__PURE__ */ React.createElement("b", null, bqHora(actual.ini)), /* @__PURE__ */ React.createElement("span", null, bqDur(actual.fin - actual.ini))), /* @__PURE__ */ React.createElement("section", { className: "bq-caja bq-ahora", style: { background: bqCuerpo(colorActual), "--bq-cuerpo": bqCuerpo(colorActual) } }, /* @__PURE__ */ React.createElement("div", { className: "bq-foco", style: { background: colorActual, color: bqTinta(colorActual) } }, /* @__PURE__ */ React.createElement("span", null, "Hasta las ", bqHora(actual.fin), ", queda ", bqDur(actual.fin - minAhora)), /* @__PURE__ */ React.createElement("h3", null, bqNombre(actual.b))), /* @__PURE__ */ React.createElement("div", { className: "bq-cuerpo", style: { padding: "4px 16px 8px" }, key: actual.b.id }, (actual.b.descripcion || actual.b.lugar) && /* @__PURE__ */ React.createElement(BqDetalle, { b: actual.b }), /* @__PURE__ */ React.createElement(BqNotas, { x: actual }), tareasActual.map((t) => /* @__PURE__ */ React.createElement(BqFilaTarea, { key: t.clave, t, b: actual.b, dayKey: selectedDay, fecha: fechaSel, api, color: colorActual })), /* @__PURE__ */ React.createElement(BqCampo, { nombre: bqNombre(actual.b), color: colorActual, onAgregar: (l) => l.forEach((t) => api.todo.agregar(fechaSel, actual.b.id, t)) }), editaActual ? /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("div", { className: "bq-gcal" }, /* @__PURE__ */ React.createElement(GCalRenglonDia, { todoElDia: gcalTodoElDia })), /* @__PURE__ */ React.createElement("div", { className: "bq-pagina" + (quedaron.length + sueltas.length + sinLugar.length ? "" : " bq-sola"), ref: refPagina }, /* @__PURE__ */ React.createElement("div", { className: "space-y-5" }, linea.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "bq-suave" }, "Todav\xEDa no hay bloques este d\xEDa."), /* @__PURE__ */ React.createElement(LineaBloques, { borde: true, linea, ...lineaProps, foco: actual && /* @__PURE__ */ React.createElement("div", { className: "bq-fila" }, /* @__PURE__ */ React.createElement("div", { className: "bq-hora" }, /* @__PURE__ */ React.createElement("b", null, bqHora(actual.ini)), /* @__PURE__ */ React.createElement("span", null, bqDur(actual.fin - actual.ini))), /* @__PURE__ */ React.createElement("section", { className: "bq-caja bq-ahora", style: { background: bqCuerpo(colorActual), "--bq-cuerpo": bqCuerpo(colorActual) } }, /* @__PURE__ */ React.createElement("div", { className: "bq-foco", style: { background: colorActual, color: bqTinta(colorActual) } }, /* @__PURE__ */ React.createElement("span", null, "Hasta las ", bqHora(actual.fin), ", queda ", bqDur(actual.fin - minAhora)), /* @__PURE__ */ React.createElement("h3", null, bqNombre(actual.b))), /* @__PURE__ */ React.createElement("div", { className: "bq-cuerpo", style: { padding: "4px 16px 8px" }, key: actual.b.id }, (actual.b.descripcion || actual.b.lugar) && /* @__PURE__ */ React.createElement(BqDetalle, { b: actual.b }), /* @__PURE__ */ React.createElement(BqNotas, { x: actual }), tareasActual.map((t) => /* @__PURE__ */ React.createElement(BqFilaTarea, { key: t.clave, t, b: actual.b, dayKey: selectedDay, fecha: fechaSel, api, color: colorActual })), /* @__PURE__ */ React.createElement(BqCampo, { nombre: bqNombre(actual.b), color: colorActual, onAgregar: (l) => l.forEach((t) => api.todo.agregar(fechaSel, actual.b.id, t)) }), editaActual ? /* @__PURE__ */ React.createElement(
     BloqueEditForm,
     {
       inicial: bqParaEditar(actual.b),
@@ -4136,7 +4149,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       hecho: api.bloqueHecho(selectedDay, actual.b.id),
       onEditar: () => actual.b.tipo === "objetivo" ? editarObjetivo(actual.b.objetivoId) : setEditaActual(true)
     }
-  ))), /* @__PURE__ */ React.createElement(BqAqui, { min: minAhora, parte: (minAhora - actual.ini) / (actual.fin - actual.ini) })), !actual && esHoy && linea.length > 0 && /* @__PURE__ */ React.createElement(BqAquiSola, { min: minAhora }), !actual && esHoy && linea.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "bq-suave", style: { padding: "2px 12px 8px 58px" } }, resto.length ? `Libre. Sigue a las ${bqHora(resto[0].ini)}.` : "No quedan bloques por hoy."), /* @__PURE__ */ React.createElement(LineaBloques, { linea: resto, ...lineaProps })), /* @__PURE__ */ React.createElement(BqNoEntran, { desplazados: agenda.desplazados }), /* @__PURE__ */ React.createElement("div", { ref: refAgregar }, agregar ? /* @__PURE__ */ React.createElement(AgregarPanel, { key: agregar.modo + agregar.hora, dayKey: selectedDay, api, inicial: agregar, onCerrar: () => setAgregar(null) }) : /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-agregar", onClick: () => setAgregar({ modo: "tarea" }) }, /* @__PURE__ */ React.createElement(Plus, { size: 16 }), " Agregar")), aviso && /* @__PURE__ */ React.createElement("div", { className: "bq-aviso", role: "status" }, /* @__PURE__ */ React.createElement("span", null, aviso.texto), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => {
+  ))), /* @__PURE__ */ React.createElement(BqAqui, { min: minAhora, parte: (minAhora - actual.ini) / (actual.fin - actual.ini) })) }), /* @__PURE__ */ React.createElement(BqNoEntran, { desplazados: agenda.desplazados }), /* @__PURE__ */ React.createElement("div", { ref: refAgregar }, agregar ? /* @__PURE__ */ React.createElement(AgregarPanel, { key: agregar.modo + agregar.hora, dayKey: selectedDay, api, inicial: agregar, onCerrar: () => setAgregar(null) }) : /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-agregar", onClick: () => setAgregar({ modo: "tarea" }) }, /* @__PURE__ */ React.createElement(Plus, { size: 16 }), " Agregar")), aviso && /* @__PURE__ */ React.createElement("div", { className: "bq-aviso", role: "status" }, /* @__PURE__ */ React.createElement("span", null, aviso.texto), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => {
     aviso.deshacer();
     setAviso(null);
   } }, "Deshacer"))), /* @__PURE__ */ React.createElement("div", { className: "bq-costado" }, quedaron.length > 0 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", { className: "bq-sub" }, "Qued\xF3 sin hacer"), /* @__PURE__ */ React.createElement("div", { className: "bq-linea" }, quedaron.map(({ x, t }) => {
@@ -4145,10 +4158,24 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       const f2 = api.fechaDe(DIAS[prox.k].key);
       api.todo.pasar(fechaSel, x.b.id, t.sid, f2, prox.b.id);
       setAviso({ texto: `Pas\xF3 a ${bqNombre(prox.b)}, ${DIAS[prox.k].full.toLowerCase()} ${bqHora(timeToMinutes(prox.b.hora))}`, deshacer: () => api.todo.pasar(f2, prox.b.id, t.sid, fechaSel, x.b.id) });
-    } }, prox.k === dayIdx + 1 ? "Pasar a ma\xF1ana" : "Pasar al " + DIAS[prox.k].full.toLowerCase()), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => bqTildar(api, selectedDay, x.b, t) }, "Ya est\xE1 hecho"))));
-  }))), sueltas.length > 0 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", { className: "bq-sub", style: { marginBottom: 2 } }, "Tareas sin bloque"), /* @__PURE__ */ React.createElement("p", { className: "bq-suave" }, "Vienen de Objetivos semanales. \u201CPoner\u201D las cuelga del pr\xF3ximo bloque de su secci\xF3n."), muestra.map((o) => {
+    } }, prox.k === hoyIdx ? "Pasar a hoy" : prox.k === hoyIdx + 1 ? "Pasar a ma\xF1ana" : "Pasar al " + DIAS[prox.k].full.toLowerCase()), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => bqTildar(api, selectedDay, x.b, t) }, "Ya est\xE1 hecho"))));
+  }))), sinLugar.length > 0 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", { className: "bq-sub", style: { marginBottom: 2 } }, "Anotado en bloques que no est\xE1n"), /* @__PURE__ */ React.createElement("p", { className: "bq-suave" }, "El bloque donde lo escribiste sali\xF3 de este d\xEDa. Tildalo o pasalo a otro."), sinLugar.map((t) => /* @__PURE__ */ React.createElement("div", { key: t.bloqueId + t.id, className: "bq-suelta" + (t.hecha ? " bq-listo" : "") }, /* @__PURE__ */ React.createElement("button", { type: "button", "aria-pressed": !!t.hecha, "aria-label": "Marcar hecho: " + t.titulo, onClick: () => api.todo.toggle(fechaSel, t.bloqueId, t.id) }, /* @__PURE__ */ React.createElement(BqCasilla, { color: "var(--bq-tinta)", on: !!t.hecha })), /* @__PURE__ */ React.createElement("div", { style: t.hecha ? { textDecoration: "line-through", opacity: 0.6 } : void 0 }, t.titulo), /* @__PURE__ */ React.createElement(
+    "select",
+    {
+      className: "bq-poner",
+      style: { maxWidth: 130 },
+      value: "",
+      "aria-label": "Pasar a otro bloque: " + t.titulo,
+      onChange: (e) => e.target.value && api.todo.mover(fechaSel, [{ bloqueId: t.bloqueId, id: t.id }], e.target.value)
+    },
+    /* @__PURE__ */ React.createElement("option", { value: "" }, "Pasar a\u2026"),
+    linea.filter((x) => !x.b.libre).map((x) => /* @__PURE__ */ React.createElement("option", { key: x.b.id, value: x.b.id }, bqHora(x.ini), " ", bqNombre(x.b)))
+  )))), sueltas.length > 0 && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h3", { className: "bq-sub", style: { marginBottom: 2 } }, "Tareas sin bloque"), /* @__PURE__ */ React.createElement("p", { className: "bq-suave" }, "Vienen de Objetivos semanales. \u201CPoner\u201D las cuelga del pr\xF3ximo bloque de su secci\xF3n."), muestra.map((o) => {
     const s = sugerir(o), c = colorDeBloque(o.categoria);
-    return /* @__PURE__ */ React.createElement("div", { key: o.id, className: "bq-suelta" }, /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": "Marcar hecho: " + itemTitulo(o), onClick: () => api.toggleObjetivo(o.id) }, /* @__PURE__ */ React.createElement(BqCasilla, { color: c, on: false })), /* @__PURE__ */ React.createElement("div", null, o.prioridad === "urgente" && /* @__PURE__ */ React.createElement("b", { className: "text-red-600 dark:text-red-400" }, "Urgente. "), itemTitulo(o) || o.tarea || o.subseccion || o.seccion, /* @__PURE__ */ React.createElement("small", null, s ? `${bqNombre(s.b)}, ${s.dia.es.toLowerCase()} ${bqHora(timeToMinutes(s.b.hora))}` : [o.categoria, o.seccion].filter(Boolean).join(" \u203A "))), o.esRecurrente ? /* @__PURE__ */ React.createElement("span", { className: "bq-suave" }, "Recurrente") : s ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-poner", onClick: () => {
+    return /* @__PURE__ */ React.createElement("div", { key: o.id, className: "bq-suelta" }, /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": "Marcar hecho: " + itemTitulo(o), onClick: () => {
+      api.toggleObjetivo(o.id);
+      setAviso({ texto: `\u201C${itemTitulo(o)}\u201D qued\xF3 hecho`, deshacer: () => api.toggleObjetivo(o.id) });
+    } }, /* @__PURE__ */ React.createElement(BqCasilla, { color: c, on: false })), /* @__PURE__ */ React.createElement("div", null, o.prioridad === "urgente" && /* @__PURE__ */ React.createElement("b", { className: "text-red-600 dark:text-red-400" }, "Urgente. "), itemTitulo(o) || o.tarea || o.subseccion || o.seccion, /* @__PURE__ */ React.createElement("small", null, s ? `${bqNombre(s.b)}, ${s.dia.es.toLowerCase()} ${bqHora(timeToMinutes(s.b.hora))}` : [o.categoria, o.seccion].filter(Boolean).join(" \u203A "))), o.esRecurrente ? /* @__PURE__ */ React.createElement("span", { className: "bq-suave" }, "Recurrente") : s ? /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-poner", onClick: () => {
       const antes = { dia: o.dia || null, hora: o.hora || null, duracion: o.duracion || null, acople: o.acople || null, acoples: o.acoples || null };
       api.ponerEnBloque(o.id, s.dia.key, s.b);
       setAviso({ texto: `\u201C${itemTitulo(o)}\u201D qued\xF3 en ${bqNombre(s.b)}, ${s.dia.full.toLowerCase()}`, deshacer: () => api.cambiarObjetivo(o.id, antes) });
@@ -4156,7 +4183,7 @@ function MiDia({ selectedDay, setSelectedDay, now, objetivos, objetivosVista: ob
       asignarObjetivo(o.id, dia, hora);
       setAssigningId(null);
     }, onClose: () => setAssigningId(null) }));
-  }), sueltas.length > 6 && /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-agregar", style: { marginTop: 8 }, onClick: () => setVerTodas(!verTodas) }, verTodas ? "Ver menos" : `Ver las ${sueltas.length}`)), pasados.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "space-y-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-agregar", style: { justifyContent: "space-between", padding: "0 14px" }, "aria-expanded": verAntes, onClick: () => setVerAntes(!verAntes) }, /* @__PURE__ */ React.createElement("span", null, "M\xE1s temprano, ", pasados.length, " ", pasados.length === 1 ? "bloque" : "bloques"), /* @__PURE__ */ React.createElement("span", null, verAntes ? "Ocultar" : "Ver")), verAntes && /* @__PURE__ */ React.createElement(LineaBloques, { borde: true, linea: pasados, ...lineaProps })))));
+  }), sueltas.length > 6 && /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-agregar", style: { marginTop: 8 }, onClick: () => setVerTodas(!verTodas) }, verTodas ? "Ver menos" : `Ver las ${sueltas.length}`)))));
 }
 function DuracionLibre({ value, onChange, disabled, className }) {
   const total = Math.max(0, Math.round(Number(value) || 0));
@@ -4673,7 +4700,7 @@ function BqMarco({ x, alto, abierto, onCabecera, hecho, ahora, children, sobre }
 }
 function BqHueco({ desde, hasta, onAgregar, ahora }) {
   const min = hasta - desde;
-  return /* @__PURE__ */ React.createElement("div", { className: "bq-fila" }, /* @__PURE__ */ React.createElement("div", { className: "bq-hora" }, /* @__PURE__ */ React.createElement("span", null, bqHora(desde))), /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-hueco", style: { minHeight: ahora != null ? Math.max(bqAlto(min), 92) : bqAlto(min) }, onClick: onAgregar, "aria-label": `Agregar un bloque a las ${bqHora(desde)}` }, /* @__PURE__ */ React.createElement("span", null, bqDur(min), " libres"), /* @__PURE__ */ React.createElement(Plus, { size: 15 })), ahora != null && /* @__PURE__ */ React.createElement(BqAqui, { min: ahora, parte: (ahora - desde) / min }));
+  return /* @__PURE__ */ React.createElement("div", { className: "bq-fila" }, /* @__PURE__ */ React.createElement("div", { className: "bq-hora" }, /* @__PURE__ */ React.createElement("span", null, bqHora(desde))), /* @__PURE__ */ React.createElement("button", { type: "button", className: "bq-hueco", style: { minHeight: ahora != null ? Math.max(bqAlto(min), 92) : bqAlto(min) }, onClick: onAgregar, "aria-label": `Agregar un bloque a las ${bqHora(desde)}` }, /* @__PURE__ */ React.createElement("span", null, ahora != null ? `Libre hasta las ${bqHora(hasta)}` : `${bqDur(min)} libres`), /* @__PURE__ */ React.createElement(Plus, { size: 15 })), ahora != null && /* @__PURE__ */ React.createElement(BqAqui, { min: ahora, parte: (ahora - desde) / min }));
 }
 const bqClaveAviso = (dayKey, b) => b.tipo === "evento" ? `evt::${b.eventoId}` : b.tipo === "objetivo" && b.objetivoId != null ? `obj::${b.objetivoId}` : `${dayKey}::${b.id}`;
 function BqAcciones({ b, dayKey, api, hecho, onEditar }) {
@@ -4734,9 +4761,9 @@ function bqDondeEstoy(linea, min) {
   if (sig === -1) return { suelta: linea.length };
   return sig > 0 && linea[sig].hueco ? { hueco: sig } : { suelta: sig };
 }
-function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo }) {
+function LineaBloques({ borde, linea, dayKey, fecha, api, minAhora, onHueco, onEditarObjetivo, foco }) {
   const aqui = bqDondeEstoy(linea, minAhora);
-  return /* @__PURE__ */ React.createElement("div", { className: "bq-linea" + (borde ? " bq-borde" : "") }, linea.map((x, i) => /* @__PURE__ */ React.createElement(React.Fragment, { key: x.b.id }, aqui.suelta === i && /* @__PURE__ */ React.createElement(BqAquiSola, { min: minAhora }), x.hueco && i > 0 && /* @__PURE__ */ React.createElement(BqHueco, { desde: x.hueco.desde, hasta: x.hueco.hasta, onAgregar: () => onHueco(x.hueco), ahora: aqui.hueco === i ? minAhora : null }), /* @__PURE__ */ React.createElement(BloqueLinea, { x, dayKey, fecha, api, onEditarObjetivo, ahora: aqui.bloque === i ? minAhora : null }))), linea.length > 0 && aqui.suelta === linea.length && /* @__PURE__ */ React.createElement(BqAquiSola, { min: minAhora }));
+  return /* @__PURE__ */ React.createElement("div", { className: "bq-linea" + (borde ? " bq-borde" : "") }, linea.map((x, i) => /* @__PURE__ */ React.createElement(React.Fragment, { key: x.b.id }, aqui.suelta === i && /* @__PURE__ */ React.createElement(BqAquiSola, { min: minAhora }), x.hueco && i > 0 && /* @__PURE__ */ React.createElement(BqHueco, { desde: x.hueco.desde, hasta: x.hueco.hasta, onAgregar: () => onHueco(x.hueco), ahora: aqui.hueco === i ? minAhora : null }), foco && aqui.bloque === i ? foco : /* @__PURE__ */ React.createElement(BloqueLinea, { x, dayKey, fecha, api, onEditarObjetivo, ahora: aqui.bloque === i ? minAhora : null }))), linea.length > 0 && aqui.suelta === linea.length && /* @__PURE__ */ React.createElement(BqAquiSola, { min: minAhora }));
 }
 function BqNoEntran({ desplazados }) {
   const t = (desplazados || []).filter((d) => d.estado === "tapada").map((d) => d.titulo);
@@ -13769,9 +13796,10 @@ const AYUDA = {
     que: "La jornada como una l\xEDnea de bloques: el nombre y el color dicen de qu\xE9 es cada momento, y adentro va la lista de lo que hac\xE9s ah\xED.",
     botones: [
       ["Tocar un bloque", "lo abre para escribirle tareas (Enter agrega y sigue; pegar varios renglones crea varias), marcarlo hecho, editarlo o ponerle aviso."],
+      ["Subir", "muestra lo que ya pas\xF3 hoy, en su lugar: ah\xED pod\xE9s tildar lo que hiciste, corregir un tilde o anotar algo que falt\xF3."],
       ["\u201C30 min libres\u201D", "crea un bloque en ese hueco."],
       ["Agregar", "una tarea dentro de un bloque (s\xF3lo ese d\xEDa o siempre, en la rutina) o algo que ocupa tiempo. Antes de guardar dice qu\xE9 le pasa a la rutina."],
-      ["Qued\xF3 sin hacer", "lo que anotaste en bloques que ya pasaron: pasalo al pr\xF3ximo d\xEDa o tildalo."],
+      ["Qued\xF3 sin hacer", "lo que anotaste en bloques que ya pasaron, hoy o en otro d\xEDa de la semana: pasalo para adelante o tildalo."],
       ["Tareas sin bloque", "objetivos de la semana sin horario. \u201CPoner\u201D los cuelga del pr\xF3ximo bloque de su secci\xF3n; \u201CElegir\u201D les pone d\xEDa y hora."]
     ],
     reglas: [
@@ -15138,6 +15166,13 @@ function App() {
       }
       const st = (b.subtareas || []).find((x) => x.id === sid);
       return !!(st && st.deObjetivo != null && st.hecha) || !!checklists[`${b.id}-${sid}`];
+    },
+    anotadasSinBloque: (fecha, agenda) => {
+      const estan = {}, dia = TODOS_DIA[fecha] || {};
+      (agenda || []).forEach((b) => {
+        estan[idBase(b.id)] = true;
+      });
+      return Object.keys(dia).filter((k) => !estan[k]).reduce((l, k) => l.concat(dia[k].map((t) => ({ ...t, bloqueId: k }))), []);
     },
     toggle: (dayKey, b, sid) => {
       if (String(sid).indexOf("td-") === 0) {
